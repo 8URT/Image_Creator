@@ -3530,6 +3530,8 @@
 
     function getWeatherDetailsLayout() {
       // Bottom: tide bloc + sun bloc above full-width 5-day widgets
+      // 5-day forecast temporarily disabled
+      const showFiveDayForecast = false;
       if (!WEATHER_MODE || quoteModeEnabled || currentFormat !== 'social') {
         return { height: 0, days: [], chips: getWeatherChipRows() };
       }
@@ -3538,11 +3540,12 @@
       }
       const sidePadding = 36;
       const blockPaddingBottom = 10;
-      const dayBlockHeight = weatherDays.length ? 156 : 0;
+      const days = showFiveDayForecast ? weatherDays : [];
+      const dayBlockHeight = days.length ? 156 : 0;
       const chips = getWeatherChipRows();
       return {
         height: chips.height + dayBlockHeight + blockPaddingBottom,
-        days: weatherDays,
+        days,
         dayBlockHeight,
         sidePadding,
         cardGap: 12,
