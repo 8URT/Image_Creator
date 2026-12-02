@@ -4,7 +4,7 @@ from app.main import bp
 from app.models import UsageLog
 from app import db
 from app.budget_catalog import BUDGET_ROOT, load_budget_catalog, is_allowed_budget_media_path
-from app.weather import fetch_weather_forecast
+from app.weather import ensure_mms_synoptic_chart, fetch_weather_forecast
 from datetime import datetime
 
 @bp.route('/')
@@ -94,6 +94,7 @@ def api_weather():
             'mms_details': [],
             'mms_today': None,
             'weather_days': [],
+            'synoptic_chart_url': result.get('synoptic_chart_url'),
         }), 500
 
     return jsonify({
@@ -103,7 +104,28 @@ def api_weather():
         'mms_details': result.get('mms_details') or [],
         'mms_today': result.get('mms_today'),
         'weather_days': result.get('days') or [],
+        'synoptic_chart_url': result.get('synoptic_chart_url'),
+        'synoptic_chart_source': result.get('synoptic_chart_source'),
         'weather_error': result.get('error'),
+    })
+
+
+@bp.route('/api/weather/synoptic')
+@login_required
+def api_weather_synoptic():
+    """Return (or refresh) the restyled MMS synoptic chart PNG metadata."""
+    force = request.args.get('refresh') in ('1', 'true', 'yes')
+    synoptic = ensure_mms_synoptic_chart(force=force)
+    if not synoptic.get('url'):
+        return jsonify({
+            'success': False,
+            'error': synoptic.get('error') or 'Synoptic chart unavailable',
+        }), 502
+    return jsonify({
+        'success': True,
+        'synoptic_chart_url': synoptic.get('url'),
+        'synoptic_chart_source': synoptic.get('source_url'),
+        'error': synoptic.get('error'),
     })
 
 @bp.route('/layout_creator')

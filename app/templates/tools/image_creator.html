@@ -1600,6 +1600,7 @@
       sunset: Object.assign(new Image(), { src: '{{ url_for("static", filename="assets/weather_icon_sunset.png") }}' }),
       sunrise: Object.assign(new Image(), { src: '{{ url_for("static", filename="assets/weather_icon_sunrise.png") }}' }),
       pressure: Object.assign(new Image(), { src: '{{ url_for("static", filename="assets/weather_icon_pressure.png") }}?v=1' }),
+      wind: Object.assign(new Image(), { src: '{{ url_for("static", filename="assets/weather_icon_wind.png") }}?v=1' }),
     };
     Object.values(weatherDetailIcons).forEach((img) => {
       img.onload = () => drawCanvas();
@@ -2133,6 +2134,54 @@
     let weatherMmsDetails = [];
     let weatherDays = [];
     let weatherToday = null;
+    let weatherSynopticImage = null;
+    let weatherSynopticUrl = null;
+
+    function loadWeatherSynopticImage(url) {
+      return new Promise((resolve) => {
+        if (!url) {
+          weatherSynopticImage = null;
+          weatherSynopticUrl = null;
+          resolve(null);
+          return;
+        }
+        if (weatherSynopticUrl === url && weatherSynopticImage
+            && weatherSynopticImage.complete && weatherSynopticImage.naturalWidth > 0) {
+          resolve(weatherSynopticImage);
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          weatherSynopticImage = img;
+          weatherSynopticUrl = url;
+          resolve(img);
+        };
+        img.onerror = () => {
+          weatherSynopticImage = null;
+          weatherSynopticUrl = null;
+          resolve(null);
+        };
+        img.src = url;
+      });
+    }
+
+    function getWeatherSynopticLayout() {
+      if (!WEATHER_MODE || quoteModeEnabled || currentFormat !== 'social') return null;
+      if (!weatherSynopticImage || !weatherSynopticImage.complete || weatherSynopticImage.naturalWidth <= 0) {
+        return null;
+      }
+      // Draw 1:1 with source pixels — no stretch (image is authored at canvas aspect)
+      const width = weatherSynopticImage.naturalWidth;
+      const height = weatherSynopticImage.naturalHeight;
+      return {
+        width,
+        height,
+        x: Math.round((canvas.width - width) / 2),
+        y: Math.round((canvas.height - height) / 2),
+        gapAbove: 0,
+        opacity: 0.8,
+      };
+    }
 
     // Weather Maker: fetch Mauritius forecast and post the brief line
     if (WEATHER_MODE) {
@@ -2174,14 +2223,25 @@
           weatherMmsDetails = Array.isArray(data.mms_details) ? data.mms_details : [];
           weatherDays = Array.isArray(data.weather_days) ? data.weather_days : [];
           weatherToday = data.mms_today && typeof data.mms_today === 'object' ? data.mms_today : null;
-          if (subtitleInput) subtitleInput.value = 'MÉTÉO';
+          if (subtitleInput) subtitleInput.value = 'Prévision';
+          subtitleAllCaps = false;
+          if (subtitleCaseToggle) {
+            subtitleCaseToggle.textContent = 'Tt';
+            subtitleCaseToggle.title = 'Subtitle: Normal case (click for All Caps)';
+            subtitleCaseToggle.classList.remove('active');
+          }
+          if (subtitleSizeInput) subtitleSizeInput.value = '24';
           if (titleInput) titleInput.value = postLine;
           renderWeatherDaysPreview(weatherDays);
+          await loadWeatherSynopticImage(data.synoptic_chart_url || null);
           if (weatherFetchStatus) {
             if (mmsBulletin) {
               weatherFetchStatus.textContent = weatherMmsDetails.length
                 ? 'MMS forecast + tide/sun details applied.'
                 : 'MMS bulletin lines applied to Post title.';
+              if (weatherSynopticImage) {
+                weatherFetchStatus.textContent += ' Synoptic chart loaded.';
+              }
             } else if (brief) {
               weatherFetchStatus.textContent = data.weather_error
                 ? `MMS failed (${data.weather_error}); used Tomorrow.io brief.`
@@ -3362,6 +3422,70 @@
       return (weatherMmsDetails || []).find((row) => row.key === key) || null;
     }
 
+    const WIND_DIR_DEGREES = {
+      N: 0, NNE: 22.5, NE: 45, ENE: 67.5,
+      E: 90, ESE: 112.5, SE: 135, SSE: 157.5,
+      S: 180, SSO: 202.5, SO: 225, OSO: 247.5,
+      O: 270, ONO: 292.5, NO: 315, NNO: 337.5,
+    };
+
+    const WIND_FR_NAME_TO_ABBR = [
+      ['nord-nord-est', 'NNE'], ['nord-nord-ouest', 'NNO'],
+      ['sud-sud-est', 'SSE'], ['sud-sud-ouest', 'SSO'],
+      ['nord-est', 'NE'], ['nord-ouest', 'NO'],
+      ['sud-est', 'SE'], ['sud-ouest', 'SO'],
+      ['est-nord-est', 'ENE'], ['est-sud-est', 'ESE'],
+      ['ouest-nord-ouest', 'ONO'], ['ouest-sud-ouest', 'OSO'],
+      ['nord', 'N'], ['sud', 'S'], ['est', 'E'], ['ouest', 'O'],
+    ];
+
+    function normalizeWindDirAbbrev(direction) {
+      if (direction == null || direction === '') return '';
+      const raw = String(direction).trim();
+      const compact = raw.toUpperCase().replace(/\s+/g, '').replace(/\./g, '');
+      if (Object.prototype.hasOwnProperty.call(WIND_DIR_DEGREES, compact)) return compact;
+      let lower = raw.toLowerCase().replace(/[–—]/g, '-');
+      lower = lower.replace(/\s*-\s*/g, '-').replace(/\s+/g, ' ');
+      for (const [name, abbr] of WIND_FR_NAME_TO_ABBR) {
+        if (lower.includes(name)) return abbr;
+      }
+      const collapsed = lower.replace(/-/g, '').replace(/\s+/g, '');
+      for (const [name, abbr] of WIND_FR_NAME_TO_ABBR) {
+        if (name.replace(/-/g, '') === collapsed) return abbr;
+      }
+      return '';
+    }
+
+    function windDirToDegrees(direction) {
+      const abbr = normalizeWindDirAbbrev(direction);
+      return abbr ? WIND_DIR_DEGREES[abbr] : null;
+    }
+
+    function drawWindDirectionArrow(cx, cy, size, degrees) {
+      // Arrow points toward the named wind direction (e.g. NO → northwest)
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((Number(degrees) * Math.PI) / 180);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(2, size * 0.12);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const shaft = size * 0.42;
+      const head = size * 0.28;
+      ctx.beginPath();
+      ctx.moveTo(0, shaft);
+      ctx.lineTo(0, -shaft + head * 0.35);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -shaft);
+      ctx.lineTo(-head * 0.55, -shaft + head);
+      ctx.lineTo(head * 0.55, -shaft + head);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
     function fillRoundRect(x, y, w, h, r) {
       const radius = Math.min(r, w / 2, h / 2);
       ctx.beginPath();
@@ -3382,11 +3506,11 @@
       if (!WEATHER_MODE || quoteModeEnabled || currentFormat !== 'social') {
         return { tideItems: [], sunItems: [], height: 0, allItems: [] };
       }
-      // One inline row: marée haute, marée basse, sunset, sunrise, pressure
-      const tideItems = ['high_tide', 'low_tide'].map(getWeatherDetailByKey).filter(Boolean);
-      const sunItems = ['sunset', 'sunrise'].map(getWeatherDetailByKey).filter(Boolean);
+      // Bottom chip row: pressure only (sunrise/sunset drawn under night temp)
+      const tideItems = [];
+      const sunItems = [];
       const pressureItem = getWeatherDetailByKey('pressure');
-      const allItems = [...tideItems, ...sunItems, ...(pressureItem ? [pressureItem] : [])];
+      const allItems = [...(pressureItem ? [pressureItem] : [])];
       const rowHeight = 66;
       const gapAboveDays = 14;
       const height = allItems.length ? rowHeight + gapAboveDays : 0;
@@ -3507,88 +3631,81 @@
       return canvas.height - logoReserve - layout.height + 8 - weatherBlockLift;
     }
 
+    function getWeatherHeaderClearance() {
+      // Keep temperature bloc below date stamp + top-right logo (+ weekend tag if on)
+      const topLogo = getPostTopRightLogoLayout();
+      let headerBottom = topLogo.y + topLogo.height;
+      if (isWeekendTagEnabled() && weekendTagLoaded && weekendTag.complete && weekendTag.naturalWidth > 0) {
+        const tagHeight = weekendTag.height * (topLogo.width / weekendTag.width);
+        headerBottom = Math.max(headerBottom, topLogo.y + topLogo.height + 20 + tagHeight);
+      }
+      if (showDateToggle && showDateToggle.checked) {
+        headerBottom = Math.max(headerBottom, 50 + 28);
+      }
+      return headerBottom + 28;
+    }
+
+    function getWeatherTempStackHeight() {
+      // Température label + day + night + sun/wind row
+      return 224;
+    }
+
     function getWeatherTodayHeroHeight() {
       if (!WEATHER_MODE || quoteModeEnabled || currentFormat !== 'social' || !weatherToday) {
         return 0;
       }
-      return 176;
+      return getWeatherTempStackHeight() + 80;
     }
 
-    function drawWeatherPlaceColumn(place, x, align, startY, tempSize, weatherIconSize) {
-      if (!place) return;
-      const region = place.region || '';
-      const icon = place.icon || '☀️';
-      const tempDisplay = place.temp_display || '—';
-      const humidityDisplay = place.humidity_display || '';
-
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-      ctx.font = '500 24px "Inter", sans-serif';
-      ctx.textAlign = align;
-      ctx.textBaseline = 'top';
-      ctx.fillText(region, x, startY);
-
-      const tempY = startY + 36;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = `300 ${tempSize}px "Inter", sans-serif`;
-      ctx.textBaseline = 'top';
-      ctx.fillText(tempDisplay, x, tempY);
-      const tempW = ctx.measureText(tempDisplay).width;
-
-      ctx.font = `500 ${weatherIconSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
-      ctx.textBaseline = 'middle';
-      if (align === 'left') {
-        ctx.textAlign = 'left';
-        ctx.fillText(icon, x + tempW + 14, tempY + tempSize * 0.55);
-      } else {
-        // Rodrigues: icon left of temp, both right-aligned as a group
-        ctx.textAlign = 'right';
-        ctx.fillText(icon, x - tempW - 14, tempY + tempSize * 0.55);
-      }
-
-      if (humidityDisplay) {
-        const humY = tempY + tempSize + 6;
-        const drop = '💧';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#FFFFFF';
-        if (align === 'left') {
-          ctx.textAlign = 'left';
-          ctx.font = '500 22px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-          ctx.fillText(drop, x, humY);
-          const dropW = ctx.measureText(drop).width;
-          ctx.font = '500 22px "Inter", sans-serif';
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-          ctx.fillText(humidityDisplay, x + dropW + 6, humY);
-        } else {
-          ctx.textAlign = 'right';
-          ctx.font = '500 22px "Inter", sans-serif';
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-          ctx.fillText(humidityDisplay, x, humY);
-          const humW = ctx.measureText(humidityDisplay).width;
-          ctx.font = '500 22px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillText(drop, x - humW - 6, humY);
-        }
-      }
+    function drawWeatherSynopticChart() {
+      const layout = getWeatherSynopticLayout();
+      if (!layout) return;
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.globalAlpha = layout.opacity != null ? layout.opacity : 0.8;
+      ctx.drawImage(weatherSynopticImage, layout.x, layout.y, layout.width, layout.height);
+      ctx.restore();
     }
 
     function drawWeatherTodayHero(startY) {
       if (!getWeatherTodayHeroHeight()) return startY;
+      // Lift temperature panel above the text block, but never over logos/timestamp
+      const drawYBase = Math.max(getWeatherHeaderClearance(), startY - 250);
+      // Left stack (temp + sun + wind) up 100px; moon stays on original alignment
+      const drawY = Math.max(getWeatherHeaderClearance(), drawYBase - 100);
       const left = 50;
       const right = canvas.width - 50;
       const mauritius = weatherToday.mauritius || {
         region: weatherToday.region || 'Île Maurice',
         icon: weatherToday.icon || '☀️',
         temp_display: weatherToday.temp_display || '—',
+        temp_max_display: weatherToday.temp_max_display || weatherToday.temp_display || '—',
+        temp_night_display: weatherToday.temp_night_display || '—',
+        humidity_display: weatherToday.humidity_display || '',
       };
-      const rodrigues = weatherToday.rodrigues || {
-        region: 'Rodrigues',
-        icon: '⛅',
-        temp_display: '—',
-      };
+      const maxTemp = mauritius.temp_max_display || mauritius.temp_display || '—';
+      const nightTemp = mauritius.temp_night_display || '—';
+      const humidityDisplay = mauritius.humidity_display || weatherToday.humidity_display || '';
+      const weatherIcon = mauritius.icon || weatherToday.icon || '☀️';
       const moonIcon = weatherToday.moon_icon || '🌕';
-      const weatherIconSize = 88;
-      const moonIconSize = 56;
+      const moonIllumination = Number.isFinite(Number(weatherToday.moon_illumination))
+        ? Math.round(Number(weatherToday.moon_illumination))
+        : null;
+      const weatherIconSize = 96;
+      const moonIconSize = 100; // Match top-right logo width
+      const labelSize = 24;
       const tempSize = 96;
+      // Night / humidity / sun / wind share one size for a clean stack
+      const metaSize = 30;
+      const metaIconSize = 30;
+      const itemGap = 10;
+      const groupGap = 22;
+      const gapLabelToDay = 16;
+      const gapDayToNight = 10;
+      const gapNightToMeta = 36;
 
       ctx.save();
       ctx.shadowColor = 'transparent';
@@ -3596,19 +3713,146 @@
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 0;
 
-      // Moon centered between the two places
+      // Left stack: Température → day max → night → sun/wind (shared left edge)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.font = `500 ${labelSize}px "Inter", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText('Température', left, drawY);
+
+      const tempY = drawY + labelSize + gapLabelToDay;
+      const dayMidY = tempY + tempSize / 2;
+      ctx.fillStyle = '#F5C518';
+      ctx.textBaseline = 'middle';
+      ctx.font = `300 ${tempSize}px "Inter", sans-serif`;
+      ctx.fillText(maxTemp, left, dayMidY);
+      let cursorX = left + ctx.measureText(maxTemp).width;
+      ctx.font = `600 ${Math.round(tempSize * 0.42)}px "Inter", sans-serif`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillText('↑', cursorX + itemGap, dayMidY);
+      cursorX += itemGap + ctx.measureText('↑').width;
+      ctx.font = `500 ${weatherIconSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(weatherIcon, cursorX + itemGap + 20, dayMidY);
+
+      const nightY = tempY + tempSize + gapDayToNight;
+      const nightMidY = nightY + metaSize / 2;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.font = `500 ${metaSize}px "Inter", sans-serif`;
+      ctx.fillText(nightTemp, left, nightMidY);
+      let nightCursorX = left + ctx.measureText(nightTemp).width;
+      ctx.font = `600 ${metaSize}px "Inter", sans-serif`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillText('↓', nightCursorX + itemGap, nightMidY);
+      nightCursorX += itemGap + ctx.measureText('↓').width;
+
+      if (humidityDisplay) {
+        const drop = '💧';
+        ctx.font = `500 ${metaIconSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(drop, nightCursorX + groupGap, nightMidY);
+        nightCursorX += groupGap + ctx.measureText(drop).width;
+        ctx.font = `500 ${metaSize}px "Inter", sans-serif`;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.fillText(humidityDisplay, nightCursorX + itemGap, nightMidY);
+      }
+
+      // Sunrise / sunset + wind — same left edge + same meta size as night row
+      const sunriseItem = getWeatherDetailByKey('sunrise');
+      const sunsetItem = getWeatherDetailByKey('sunset');
+      const sunriseValue = (sunriseItem && sunriseItem.value) || '';
+      const sunsetValue = (sunsetItem && sunsetItem.value) || '';
+      const windItem = getWeatherDetailByKey('wind');
+      const windFromToday = (weatherToday.mauritius && weatherToday.mauritius.wind)
+        || weatherToday.wind
+        || null;
+      const windDirection = (windItem && windItem.direction)
+        || (windFromToday && windFromToday.direction)
+        || '';
+      const windSpeed = (windItem && windItem.speed != null)
+        ? windItem.speed
+        : (windFromToday && windFromToday.speed != null ? windFromToday.speed : null);
+      const windDegreesRaw = (windItem && windItem.degrees != null)
+        ? windItem.degrees
+        : (windFromToday && windFromToday.degrees != null ? windFromToday.degrees : null);
+      const windAbbrev = normalizeWindDirAbbrev(windDirection);
+      const windDegrees = (windDegreesRaw != null && Number.isFinite(Number(windDegreesRaw)))
+        ? Number(windDegreesRaw)
+        : windDirToDegrees(windAbbrev);
+      const windLabelParts = [];
+      if (windAbbrev) windLabelParts.push(windAbbrev);
+      if (windSpeed != null) windLabelParts.push(`${windSpeed} km/h`);
+      const windDisplay = windLabelParts.join(' ')
+        || (windItem && windItem.value)
+        || (windFromToday && windFromToday.display)
+        || '';
+      if (sunriseValue || sunsetValue || windDisplay) {
+        const sunRowY = nightY + metaSize + gapNightToMeta;
+        let sunX = left;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        if (sunriseValue || sunsetValue) {
+          const sunriseImg = weatherDetailIcons.sunrise;
+          if (sunriseImg && sunriseImg.complete && sunriseImg.naturalWidth > 0) {
+            ctx.drawImage(
+              sunriseImg,
+              sunX,
+              sunRowY - metaIconSize / 2,
+              metaIconSize,
+              metaIconSize
+            );
+            sunX += metaIconSize + itemGap;
+          }
+          ctx.font = `500 ${metaSize}px "Inter", sans-serif`;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+          const sunTimes = [sunriseValue, sunsetValue].filter(Boolean).join(' / ');
+          ctx.fillText(sunTimes, sunX, sunRowY);
+          sunX += ctx.measureText(sunTimes).width + groupGap;
+        }
+        if (windDisplay) {
+          const windImg = weatherDetailIcons.wind;
+          if (windImg && windImg.complete && windImg.naturalWidth > 0) {
+            ctx.drawImage(
+              windImg,
+              sunX,
+              sunRowY - metaIconSize / 2,
+              metaIconSize,
+              metaIconSize
+            );
+            sunX += metaIconSize + itemGap;
+          } else if (windDegrees != null) {
+            drawWindDirectionArrow(sunX + metaIconSize / 2, sunRowY, metaIconSize, windDegrees);
+            sunX += metaIconSize + itemGap;
+          }
+          ctx.font = `500 ${metaSize}px "Inter", sans-serif`;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(windDisplay, sunX, sunRowY);
+        }
+      }
+
+      // Right: moon phase stays on pre-lift day-temp alignment
+      const moonTempY = drawYBase + labelSize + gapLabelToDay;
+      const moonCenterX = right - moonIconSize / 2 + 2;
+      const moonCenterY = moonTempY + tempSize * 0.45 + 25;
+      ctx.font = `500 ${moonIconSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `500 ${moonIconSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(moonIcon, canvas.width / 2, startY + 22);
+      ctx.fillText(moonIcon, moonCenterX, moonCenterY);
+      if (moonIllumination != null) {
+        ctx.font = '500 28px "Inter", sans-serif';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.textBaseline = 'top';
+        ctx.fillText(`${moonIllumination}%`, moonCenterX, moonCenterY + moonIconSize / 2 + 4);
+      }
 
-      // Maurice left · Rodrigues right — temps + forecast
-      drawWeatherPlaceColumn(mauritius, left, 'left', startY, tempSize, weatherIconSize);
-      drawWeatherPlaceColumn(rodrigues, right, 'right', startY, tempSize, weatherIconSize);
       ctx.restore();
-
-      return startY + getWeatherTodayHeroHeight() + 20;
+      // Extra gap so MÉTÉO / bulletin text sits lower under the temp panel
+      return startY + getWeatherTodayHeroHeight() + 70;
     }
 
     function drawWeatherDetails() {
@@ -4020,6 +4264,11 @@
         }
       }
 
+      // Weather Maker: synoptic map as full-canvas background (80% opacity), under text/data
+      if (WEATHER_MODE && !quoteModeEnabled) {
+        drawWeatherSynopticChart();
+      }
+
       // Budget Post: top black gradient behind date stamp & logos
       if (BUDGET_MODE && currentFormat === 'social' && !quoteModeEnabled) {
         drawBudgetTopGradient();
@@ -4030,10 +4279,14 @@
       // Apply French typography rules to title, excerpt, and subtitle
       const titleRaw = applyFrenchTypographyRules(titleInput.value.trim());
       const excerptRaw = applyFrenchTypographyRules(excerptInput.value.trim());
-      // In quote mode or Post-Quote style, subtitle is default case; otherwise use case toggle (All Caps vs Normal)
-      const subtitleText = (quoteModeEnabled || usePostQuoteStyle)
+      // In quote mode, Post-Quote, or Weather: subtitle keeps typed case; otherwise use case toggle
+      let subtitleText = (quoteModeEnabled || usePostQuoteStyle || WEATHER_MODE)
         ? subtitleInput.value.trim()
         : (subtitleAllCaps ? subtitleInput.value.trim().toUpperCase() : subtitleInput.value.trim());
+      // Match "Température" label casing
+      if (WEATHER_MODE && !quoteModeEnabled && /^pr[eé]vision$/i.test(subtitleText)) {
+        subtitleText = 'Prévision';
+      }
       const subtitleRaw = applyFrenchTypographyRules(subtitleText);
 
       // Text alignment: use preset override or current selection
@@ -4043,6 +4296,13 @@
       // titleSize is now set dynamically at the top of the function
       let subtitleSizeAdj = parseInt(subtitleSizeInput.value);
       if (usePostQuoteStyle) subtitleSizeAdj = 50;
+      // Match "Température" label: 24px Inter Medium
+      if (WEATHER_MODE && !quoteModeEnabled) {
+        subtitleSizeAdj = 24;
+        subtitleWeight = '500';
+        subtitleFontFamily = '"Inter"';
+        subtitleFontStyle = 'normal';
+      }
       // subtitleBgEnabled and subtitleBgColor are now managed by swatch selection
       let subtitleTextColor = subtitleColorPicker.value;
       if (usePostQuoteStyle) subtitleTextColor = '#000000';
@@ -4059,7 +4319,7 @@
       const isBudgetPost = BUDGET_MODE && currentFormat === 'social' && !quoteModeEnabled;
       const textBlockBottomPadding = isBudgetPost ? 20 : (WEATHER_MODE && !quoteModeEnabled ? 8 : 50);
       const weatherTodayHeroHeight = getWeatherTodayHeroHeight();
-      const weatherTodayHeroGap = weatherTodayHeroHeight ? 20 : 0;
+      const weatherTodayHeroGap = weatherTodayHeroHeight ? 70 : 0;
 
       const maxTextWidth = canvas.width - 100; // 50px left padding + 50px right padding
 
@@ -4232,13 +4492,17 @@
         logoClearance = isBudgetPost ? 30 : 50;
         bottomPadding = logoHeight + logoBottomPadding + logoClearance;
         if (WEATHER_MODE && !quoteModeEnabled) {
-          // Sit title/subtitle just above the bottom chips + 5-day widgets
-          const gapAboveWidgets = 18;
-          bottomPadding = canvas.height - getWeatherWidgetsStartY() + gapAboveWidgets;
+          // Bottom of MÉTÉO text block sits close above the bottom logo
+          const weatherLogoH = 60;
+          const weatherLogoPad = 50;
+          const gapTextToLogo = 20;
+          bottomPadding = weatherLogoH + weatherLogoPad + gapTextToLogo; // 130
         }
       }
       // Bottom: text block must end at least 5px above the bottom logo zone
-      let maxY = canvas.height - bottomPadding - bottomClearancePx - textBlockHeight;
+      // Weather: bottomPadding already includes the exact 50px gap above the logo
+      const weatherBottomClearance = (WEATHER_MODE && !quoteModeEnabled) ? 0 : bottomClearancePx;
+      let maxY = canvas.height - bottomPadding - weatherBottomClearance - textBlockHeight;
       if (WEATHER_MODE && !quoteModeEnabled && maxY < effectiveMinY) {
         // Content taller than available space: pin to top clearance and keep above widgets
         maxY = effectiveMinY;
@@ -4260,6 +4524,13 @@
         posY = 745;
       } else if (typographyStyleSelect && typographyStyleSelect.value === 'Nom_Bio_Titre') {
         posY = 783;
+      } else if (WEATHER_MODE && !quoteModeEnabled) {
+        // Lock MÉTÉO block to the 50px-above-logo rule (bottom-aligned)
+        posY = Math.max(effectiveMinY, maxY);
+        const weatherTextBottomLimit = canvas.height - bottomPadding;
+        if (posY + textBlockHeight > weatherTextBottomLimit) {
+          posY = weatherTextBottomLimit - textBlockHeight;
+        }
       } else {
         const sliderValue = parseFloat(verticalPositionSlider.value);
         const clampedSlider = Math.max(sliderMin, Math.min(sliderMax, sliderValue));
@@ -4354,6 +4625,20 @@
               ctx.fillRect(0, budgetTextBgTop, canvas.width, budgetTextBgHeight);
               ctx.restore();
             }
+          }
+        }
+
+        // Weather Maker: full-width transparent dark blocs (450px top + 450px bottom)
+        if (WEATHER_MODE && currentFormat === 'social' && !quoteModeEnabled) {
+          const hasWeatherText = subtitleLines.length > 0 || titleLines.length > 0 || excerptLines.length > 0;
+          if (hasWeatherText) {
+            const weatherBlocHeight = Math.min(450, canvas.height);
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+            ctx.fillRect(0, 0, canvas.width, weatherBlocHeight);
+            ctx.fillRect(0, canvas.height - weatherBlocHeight, canvas.width, weatherBlocHeight);
+            ctx.restore();
           }
         }
 
@@ -5125,7 +5410,7 @@
 
         // Set default values
         titleSizeInput.value = WEATHER_MODE ? "34" : "70";
-        subtitleSizeInput.value = WEATHER_MODE ? "30" : "40";
+        subtitleSizeInput.value = WEATHER_MODE ? "24" : "40";
         titleWeightSelect.value = "600";
         kerningSlider.value = WEATHER_MODE ? "0" : "-2";
         kerningValue.textContent = WEATHER_MODE ? "0" : "-2";
@@ -5138,6 +5423,15 @@
           if (titleWeightSelect) titleWeightSelect.value = '500'; // Medium
           titleSizeInput.setAttribute("min", "18");
           subtitleSizeInput.setAttribute("min", "16");
+          subtitleAllCaps = false;
+          if (subtitleCaseToggle) {
+            subtitleCaseToggle.textContent = 'Tt';
+            subtitleCaseToggle.title = 'Subtitle: Normal case (click for All Caps)';
+            subtitleCaseToggle.classList.remove('active');
+          }
+          if (subtitleInput && !subtitleInput.value.trim()) {
+            subtitleInput.value = 'Prévision';
+          }
         }
         textAlign = 'left';
         gradientPosition = 'bottom';

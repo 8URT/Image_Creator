@@ -47,5 +47,8 @@ logs/
 *.temp
 .cache/
 
+# Generated MMS synoptic chart cache
+app/static/weather_cache/
+
 # Archived files (not part of active application)
 _archived/

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
 from html import unescape
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 import requests
 
@@ -18,6 +21,11 @@ MMS_BULLETIN_URL = (
 MMS_RODRIGUES_BULLETIN_URL = (
     "https://metservice.intnet.mu/forecast-bulletin-french-rodrigues.php"
 )
+MMS_SYNOPTIC_PAGE_URL = "https://metservice.intnet.mu/synoptic-chart.php"
+MMS_BASE_URL = "https://metservice.intnet.mu/"
+_MMS_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageCreatorWeather/1.0)"}
+_SYNOPTIC_CACHE_TTL_SECONDS = 6 * 3600
+_SYNOPTIC_FILENAME = "synoptic.png"
 
 try:
     from zoneinfo import ZoneInfo
@@ -208,6 +216,22 @@ def fetch_tomorrow_weather_forecast(location: str | None = None) -> list[dict]:
             "timesteps": "1d",
             "units": units,
             "apikey": api_key,
+            "fields": ",".join(
+                [
+                    "temperatureMin",
+                    "temperatureMax",
+                    "temperatureAvg",
+                    "weatherCodeMax",
+                    "weatherCodeMin",
+                    "precipitationProbabilityAvg",
+                    "precipitationProbabilityMax",
+                    "humidityAvg",
+                    "humidityMax",
+                    "windSpeedAvg",
+                    "windSpeedMax",
+                    "windDirectionAvg",
+                ]
+            ),
         },
         headers={"accept-encoding": "gzip"},
         timeout=12,
@@ -227,6 +251,15 @@ def fetch_tomorrow_weather_forecast(location: str | None = None) -> list[dict]:
     return []
 
 
+def _round_temp(value: Any) -> int | None:
+    try:
+        if value is None:
+            return None
+        return int(round(float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
 def _avg_temp_display(day: dict | None) -> tuple[int | None, str]:
     if not day:
         return None, "—"
@@ -244,15 +277,40 @@ def _avg_temp_display(day: dict | None) -> tuple[int | None, str]:
     return None, "—"
 
 
+def _max_temp_display(day: dict | None) -> tuple[int | None, str]:
+    if not day:
+        return None, "—"
+    tmax = _round_temp(day.get("temp_max"))
+    if tmax is not None:
+        return tmax, f"{tmax}°C"
+    return _avg_temp_display(day)
+
+
+def _night_temp_display(day: dict | None) -> tuple[int | None, str]:
+    if not day:
+        return None, "—"
+    tmin = _round_temp(day.get("temp_min"))
+    if tmin is not None:
+        return tmin, f"{tmin}°C"
+    return None, "—"
+
+
 def today_card_from_day(day: dict | None, region: str) -> dict[str, Any]:
     day = day or {}
-    temp_avg, temp_display = _avg_temp_display(day)
+    temp_avg, temp_avg_display = _avg_temp_display(day)
+    temp_max, temp_max_display = _max_temp_display(day)
+    temp_night, temp_night_display = _night_temp_display(day)
     return {
         "region": region,
         "icon": day.get("icon") or "⛅",
         "condition": day.get("prevision") or "—",
         "temp_avg": temp_avg,
-        "temp_display": temp_display,
+        "temp_max": temp_max,
+        "temp_min": temp_night,
+        "temp_display": temp_max_display,
+        "temp_max_display": temp_max_display,
+        "temp_night_display": temp_night_display,
+        "temp_avg_display": temp_avg_display,
         "humidity": day.get("humidity"),
         "humidity_display": None,
     }
@@ -343,6 +401,7 @@ def normalize_forecast_days(
                 "temp": _temp_string(values),
                 "precipitation": _precip_string(values),
                 "humidity": _humidity_string(values),
+                "wind": _wind_from_tomorrow_values(values),
             }
         )
         if len(normalized) >= max_days:
@@ -447,8 +506,184 @@ def _clean_mms_value(value: str) -> str:
     return value
 
 
+_WIND_DIRS_FR = (
+    "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+    "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO",
+)
+
+_WIND_DIR_TO_DEG = {d: i * 22.5 for i, d in enumerate(_WIND_DIRS_FR)}
+
+_WIND_FR_NAME_TO_ABBR = (
+    ("nord-nord-est", "NNE"),
+    ("nord-nord-ouest", "NNO"),
+    ("sud-sud-est", "SSE"),
+    ("sud-sud-ouest", "SSO"),
+    ("nord-est", "NE"),
+    ("nord-ouest", "NO"),
+    ("sud-est", "SE"),
+    ("sud-ouest", "SO"),
+    ("est-nord-est", "ENE"),
+    ("est-sud-est", "ESE"),
+    ("ouest-nord-ouest", "ONO"),
+    ("ouest-sud-ouest", "OSO"),
+    ("nord", "N"),
+    ("sud", "S"),
+    ("est", "E"),
+    ("ouest", "O"),
+)
+
+
+def _degrees_to_wind_dir(degrees: Any) -> str | None:
+    try:
+        deg = float(degrees) % 360.0
+    except (TypeError, ValueError):
+        return None
+    idx = int((deg / 22.5) + 0.5) % 16
+    return _WIND_DIRS_FR[idx]
+
+
+def _wind_dir_to_degrees(direction: Any) -> float | None:
+    if direction is None:
+        return None
+    if isinstance(direction, (int, float)):
+        try:
+            return float(direction) % 360.0
+        except (TypeError, ValueError):
+            return None
+    key = str(direction).strip().upper().replace(" ", "")
+    return _WIND_DIR_TO_DEG.get(key)
+
+
+def _normalize_wind_dir_abbr(direction: Any) -> str | None:
+    """Map French names / abbreviations to compact labels (NO, NE, …)."""
+    if direction is None:
+        return None
+    raw = str(direction).strip()
+    if not raw:
+        return None
+    compact = raw.upper().replace(" ", "").replace(".", "")
+    if compact in _WIND_DIR_TO_DEG:
+        return compact
+    lower = re.sub(r"\s+", " ", raw.lower())
+    lower = lower.replace("–", "-").replace("—", "-")
+    lower = re.sub(r"\s*-\s*", "-", lower)
+    for name, abbr in _WIND_FR_NAME_TO_ABBR:
+        if name in lower:
+            return abbr
+    # Already short French compound without hyphens, e.g. "nordouest"
+    collapsed = lower.replace("-", "").replace(" ", "")
+    for name, abbr in _WIND_FR_NAME_TO_ABBR:
+        if name.replace("-", "") == collapsed:
+            return abbr
+    return None
+
+
+def _wind_from_tomorrow_values(values: dict) -> dict[str, Any] | None:
+    speed = None
+    for key in ("windSpeedAvg", "windSpeedMax", "windSpeed"):
+        if values.get(key) is not None:
+            try:
+                # Tomorrow.io metric wind is m/s → km/h
+                speed = int(round(float(values[key]) * 3.6))
+                break
+            except (TypeError, ValueError):
+                continue
+    direction = None
+    for key in ("windDirectionAvg", "windDirection"):
+        if values.get(key) is not None:
+            direction = _degrees_to_wind_dir(values.get(key))
+            if direction:
+                break
+    direction = _normalize_wind_dir_abbr(direction) or direction
+    degrees = _wind_dir_to_degrees(direction)
+    if speed is None and not direction:
+        return None
+    parts = []
+    if direction:
+        parts.append(direction)
+    if speed is not None:
+        parts.append(f"{speed} km/h")
+    return {
+        "speed": speed,
+        "direction": direction,
+        "degrees": degrees,
+        "display": " ".join(parts) if parts else "—",
+    }
+
+
+def extract_mms_wind(page_text: str) -> dict[str, Any] | None:
+    """Parse MMS French wind line (sera / soufflera / vent : …)."""
+    match = re.search(
+        r"(?is)le\s+vent\s+(?:sera|soufflera|souffle)\s*[:\s]*(.+?)(?=\n\s*(?:Mer|Mar[ée]es|Coucher|Lever|La\s+pression|La\s+temp|La\s+pluv)|$)",
+        page_text or "",
+    )
+    if not match:
+        match = re.search(
+            r"(?is)vent\s*:\s*(.+?)(?=\n\s*(?:Mer|Mar[ée]es|Coucher|Lever|La\s+pression)|$)",
+            page_text or "",
+        )
+    if not match:
+        return None
+    raw = _clean_mms_value(match.group(1))
+    if not raw:
+        return None
+    # Compact wording for the post line
+    display = re.sub(r"(?i)\bde\s+secteur\s+", "", raw)
+    display = re.sub(r"(?i)\b(?:sera|soufflera|souffle)\s+", "", display)
+    display = re.sub(r"(?i)\benviron\s+", "", display)
+    display = re.sub(r"(?i)\s+devenant\s+variable.*$", "", display)
+    display = re.sub(r"(?i)\s+durant\s+la\s+nuit.*$", "", display)
+    display = re.sub(r"\s+", " ", display).strip(" .")
+    # Prefer "du nord-ouest 15 km/h" style for the canvas
+    speed = None
+    speed_match = re.search(
+        r"(\d{1,3})\s*(?:à|-)?\s*(\d{1,3})?\s*km\s*/?\s*h",
+        display,
+        flags=re.I,
+    )
+    if speed_match:
+        try:
+            a = int(speed_match.group(1))
+            b = int(speed_match.group(2)) if speed_match.group(2) else a
+            speed = int(round((a + b) / 2))
+        except (TypeError, ValueError):
+            speed = None
+    direction = None
+    dir_match = re.search(
+        r"(?i)(?:du|d['’]|de\s+)?"
+        r"((?:nord|sud|est|ouest)"
+        r"(?:\s*-\s*(?:nord|sud|est|ouest)){0,2})",
+        display,
+    )
+    if dir_match:
+        direction = _normalize_wind_dir_abbr(dir_match.group(1))
+    if not direction:
+        abbr_match = re.search(
+            r"\b(NNE|NNO|SSE|SSO|ENE|ESE|ONO|OSO|NE|NO|SE|SO|N|S|E|O)\b",
+            display,
+            flags=re.I,
+        )
+        if abbr_match:
+            direction = abbr_match.group(1).upper()
+    degrees = _wind_dir_to_degrees(direction)
+    # Compact display: abbr + speed (e.g. "NO 15 km/h")
+    if direction and speed is not None:
+        display = f"{direction} {speed} km/h"
+    elif direction:
+        display = direction
+    elif speed is not None and "km" not in display.lower():
+        display = f"{display} {speed} km/h".strip()
+    return {
+        "speed": speed,
+        "direction": direction,
+        "degrees": degrees,
+        "display": display,
+        "raw": raw,
+    }
+
+
 def extract_mms_details(page_text: str) -> list[dict[str, str]]:
-    """Parse tides / sun / pressure lines for bottom-of-post icons."""
+    """Parse tides / sun / pressure / wind lines for post icons."""
     patterns = [
         ("high_tide", "🌊", "Marées hautes", r"(?i)mar[ée]es\s+hautes\s*:\s*(.+?)(?=\n|Mar[ée]es\s+basses|Coucher|Lever|La pression|$)"),
         ("low_tide", "🌊", "Marées basses", r"(?i)mar[ée]es\s+basses\s*:\s*(.+?)(?=\n|Coucher|Lever|La pression|$)"),
@@ -492,6 +727,26 @@ def extract_mms_details(page_text: str) -> list[dict[str, str]]:
                 "value": value,
             }
         )
+    wind = extract_mms_wind(page_text)
+    if wind and wind.get("display"):
+        wind_item = {
+            "key": "wind",
+            "icon": "→",
+            "label": "Vent",
+            "value": wind["display"],
+            "speed": wind.get("speed"),
+            "direction": wind.get("direction"),
+            "degrees": wind.get("degrees"),
+        }
+        # Keep wind immediately after sunrise (before pressure)
+        insert_at = next(
+            (i + 1 for i, d in enumerate(details) if d.get("key") == "sunrise"),
+            None,
+        )
+        if insert_at is None:
+            details.append(wind_item)
+        else:
+            details.insert(insert_at, wind_item)
     return details
 
 
@@ -615,11 +870,11 @@ def extract_mms_today_summary(
         except (TypeError, ValueError):
             continue
 
-    temp_avg = None
-    temp_display = "—"
-    if temp_values:
-        temp_avg = int(round(sum(temp_values) / len(temp_values)))
-        temp_display = f"{temp_avg}°C"
+    temp_min = min(temp_values) if temp_values else None
+    temp_max = max(temp_values) if temp_values else None
+    temp_avg = int(round(sum(temp_values) / len(temp_values))) if temp_values else None
+    temp_display = f"{temp_max}°C" if temp_max is not None else "—"
+    temp_night_display = f"{temp_min}°C" if temp_min is not None else "—"
 
     condition, icon = _mms_condition_from_text(excerpt or page_text or "")
     moon = moon_phase_for_date(hero_date)
@@ -629,7 +884,11 @@ def extract_mms_today_summary(
         "condition": condition,
         "icon": icon,
         "temp_avg": temp_avg,
+        "temp_min": temp_min,
+        "temp_max": temp_max,
         "temp_display": temp_display,
+        "temp_max_display": temp_display,
+        "temp_night_display": temp_night_display,
         **moon,
     }
 
@@ -638,10 +897,422 @@ def _fetch_mms_page(url: str) -> str:
     response = requests.get(
         url,
         timeout=20,
-        headers={"User-Agent": "Mozilla/5.0 (compatible; ImageCreatorWeather/1.0)"},
+        headers=_MMS_HEADERS,
     )
     response.raise_for_status()
     return html_to_text(response.text)
+
+
+def _synoptic_cache_dir() -> Path:
+    path = Path(__file__).resolve().parent / "static" / "weather_cache"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def fetch_mms_synoptic_chart_url() -> str:
+    """Parse the live MMS synoptic page for the current *_chart.jpg URL."""
+    response = requests.get(MMS_SYNOPTIC_PAGE_URL, timeout=20, headers=_MMS_HEADERS)
+    response.raise_for_status()
+    html = response.text
+    match = re.search(
+        r"""(?i)(?:src|href)\s*=\s*["']([^"']*mmsimages/[^"']*_chart\.jpg)["']""",
+        html,
+    )
+    if not match:
+        match = re.search(r"""(?i)(https?://[^\s"'<>]+_chart\.jpg)""", html)
+    if not match:
+        match = re.search(r"""(?i)((?:\.?/)?mmsimages/[^"'<>\s]+_chart\.jpg)""", html)
+    if not match:
+        raise ValueError("No synoptic chart image found on MMS synoptic page")
+    return urljoin(MMS_BASE_URL, match.group(1).strip())
+
+
+_SYNOPTIC_RESTYLE_VERSION = "obs-isobars-fullcanvas-v8"
+
+
+def _crop_near_white_border(im: Any, threshold: int = 248) -> Any:
+    """Trim near-white margins from the MMS chart JPEG."""
+    rgb = im.convert("RGB")
+    pixels = rgb.load()
+    width, height = rgb.size
+    left, top, right, bottom = 0, 0, width, height
+
+    def row_is_border(y: int) -> bool:
+        for x in range(width):
+            r, g, b = pixels[x, y]
+            if r < threshold or g < threshold or b < threshold:
+                return False
+        return True
+
+    def col_is_border(x: int) -> bool:
+        for y in range(height):
+            r, g, b = pixels[x, y]
+            if r < threshold or g < threshold or b < threshold:
+                return False
+        return True
+
+    while top < bottom - 1 and row_is_border(top):
+        top += 1
+    while bottom > top + 1 and row_is_border(bottom - 1):
+        bottom -= 1
+    while left < right - 1 and col_is_border(left):
+        left += 1
+    while right > left + 1 and col_is_border(right - 1):
+        right -= 1
+    if right - left < width * 0.5 or bottom - top < height * 0.5:
+        return im
+    return im.crop((left, top, right, bottom))
+
+
+def _is_mms_sea_color(r: int, g: int, b: int) -> bool:
+    """Cyan / soft-teal ocean fill used on MMS charts."""
+    return g > 200 and b > 200 and r < 220 and abs(g - b) < 55 and (g + b) > (r * 2 + 40)
+
+
+def _is_mms_grid_color(r: int, g: int, b: int) -> bool:
+    """Mint / lime lat-lon grid wash (distinct from deep cyan sea)."""
+    # Classic MMS grid: ~ (200, 250, 205)
+    if g > 230 and 175 <= b <= 235 and 150 <= r <= 225 and (g - b) >= 12:
+        return True
+    if g > 240 and b > 185 and r > 170 and (g - b) > 20 and (g - r) > 20:
+        return True
+    return False
+
+
+def _erase_lat_lon_grid(im: Any) -> Any:
+    """Paint lat/lon grid lines to sea cyan so they drop out in the transparent pass."""
+    rgba = im.convert("RGBA")
+    pixels = rgba.load()
+    width, height = rgba.size
+    sea_fill = (170, 255, 255, 255)
+
+    # Direct color replace for mint grid pixels
+    for y in range(height):
+        for x in range(width):
+            r, g, b, a = pixels[x, y]
+            if _is_mms_grid_color(r, g, b):
+                pixels[x, y] = sea_fill
+
+    # Structural pass: long near-vertical / near-horizontal soft lines that aren't ink
+    def is_ink(r: int, g: int, b: int) -> bool:
+        if r < 50 and g < 50 and b < 50:
+            return True
+        if r > 140 and g < 110 and b < 110 and r > g + 40:
+            return True
+        if b > 130 and b > r + 25 and b >= g and r < 140:
+            return True
+        return False
+
+    def is_soft_gridish(r: int, g: int, b: int) -> bool:
+        if is_ink(r, g, b) or _is_mms_sea_color(r, g, b):
+            return False
+        if _is_mms_grid_color(r, g, b):
+            return True
+        # Anti-aliased grid fringe near sea
+        if g > 210 and b > 190 and r > 140 and abs(g - b) < 70 and (g + b) > 420:
+            return True
+        return False
+
+    # Vertical lines
+    for x in range(width):
+        y = 0
+        while y < height:
+            if not is_soft_gridish(*pixels[x, y][:3]):
+                y += 1
+                continue
+            y0 = y
+            while y < height and is_soft_gridish(*pixels[x, y][:3]):
+                y += 1
+            if y - y0 >= max(40, height // 12):
+                for yy in range(y0, y):
+                    pixels[x, yy] = sea_fill
+
+    # Horizontal lines
+    for y in range(height):
+        x = 0
+        while x < width:
+            if not is_soft_gridish(*pixels[x, y][:3]):
+                x += 1
+                continue
+            x0 = x
+            while x < width and is_soft_gridish(*pixels[x, y][:3]):
+                x += 1
+            if x - x0 >= max(40, width // 12):
+                for xx in range(x0, x):
+                    pixels[xx, y] = sea_fill
+
+    return rgba
+
+
+def _remove_mms_info_label(im: Any) -> Any:
+    """Erase the white/red MMS date box (top-left on the official chart)."""
+    from PIL import ImageDraw
+
+    rgba = im.convert("RGBA")
+    pixels = rgba.load()
+    width, height = rgba.size
+    search_w = min(width, 520)
+    search_h = min(height, 220)
+    red_xs: list[int] = []
+    red_ys: list[int] = []
+    for y in range(search_h):
+        for x in range(search_w):
+            r, g, b, _a = pixels[x, y]
+            if r > 170 and g < 90 and b < 90:
+                red_xs.append(x)
+                red_ys.append(y)
+    if not red_xs:
+        return rgba
+
+    left = max(0, min(red_xs) - 8)
+    top = max(0, min(red_ys) - 8)
+    right = min(width, max(red_xs) + 8)
+    bottom = min(height, max(red_ys) + 8)
+
+    # Sample sea color just outside the box to fill
+    sample_points = [
+        (min(width - 1, right + 12), min(height - 1, (top + bottom) // 2)),
+        (min(width - 1, (left + right) // 2), min(height - 1, bottom + 12)),
+        (max(0, left - 12), min(height - 1, (top + bottom) // 2)),
+    ]
+    fill = (170, 255, 255, 255)
+    for sx, sy in sample_points:
+        r, g, b, a = pixels[sx, sy]
+        if _is_mms_sea_color(r, g, b):
+            fill = (r, g, b, 255)
+            break
+
+    draw = ImageDraw.Draw(rgba)
+    draw.rectangle((left, top, right, bottom), fill=fill)
+    return rgba
+
+
+def _crop_synoptic_focus(
+    im: Any,
+    top_frac: float = 0.10,
+    bottom_frac: float = 0.14,
+    left_frac: float = 0.02,
+    right_frac: float = 0.14,
+) -> Any:
+    """Crop to zoom on Mauritius / Mascarenes (trim east lon band + outer lat)."""
+    width, height = im.size
+    left = int(width * left_frac)
+    right = int(width * (1.0 - right_frac))
+    top = int(height * top_frac)
+    bottom = int(height * (1.0 - bottom_frac))
+    if right - left < width * 0.45 or bottom - top < height * 0.45:
+        return im
+    return im.crop((left, top, right, bottom))
+
+
+def _transparent_white_line_synoptic(im: Any) -> Any:
+    """
+    Transparent sea/paper; black isobars/labels → white;
+    keep red L/W and blue H/fronts.
+    """
+    rgba = im.convert("RGBA")
+    pixels = rgba.load()
+    width, height = rgba.size
+    for y in range(height):
+        for x in range(width):
+            r, g, b, a = pixels[x, y]
+            # Sea / cyan / lat-lon grid → transparent
+            if _is_mms_sea_color(r, g, b) or _is_mms_grid_color(r, g, b):
+                pixels[x, y] = (0, 0, 0, 0)
+                continue
+            # Near-white paper / label fill → transparent
+            if r > 235 and g > 235 and b > 235:
+                pixels[x, y] = (0, 0, 0, 0)
+                continue
+            # Soft greys / residual grid wash
+            if r > 210 and g > 220 and b > 200 and abs(g - b) < 40:
+                pixels[x, y] = (0, 0, 0, 0)
+                continue
+            # Red marks (L, W, island names) — keep vivid
+            if r > 140 and g < 110 and b < 110 and r > g + 40:
+                pixels[x, y] = (255, max(40, g), max(40, b), 255)
+                continue
+            # Blue marks (H, fronts, troughs)
+            if b > 130 and b > r + 25 and b >= g and r < 140:
+                pixels[x, y] = (max(30, r), max(80, g), 255, 255)
+                continue
+            # Dark ink (isobars, pressure numbers, coastline) → white
+            luminance = 0.299 * r + 0.587 * g + 0.114 * b
+            if luminance < 125:
+                # Soften mid greys into translucent white, hard black → solid white
+                alpha = 255 if luminance < 90 else int(255 - (luminance - 90) * 2.2)
+                pixels[x, y] = (255, 255, 255, max(0, min(255, alpha)))
+                continue
+            # Land texture / residual grid wash → transparent (outlines kept via dark ink)
+            pixels[x, y] = (0, 0, 0, 0)
+    return rgba
+
+
+def _apply_rounded_corners(im: Any, radius: int = 28) -> Any:
+    from PIL import Image, ImageDraw
+
+    rgba = im.convert("RGBA")
+    width, height = rgba.size
+    radius = max(8, min(radius, width // 8, height // 8))
+    mask = Image.new("L", (width, height), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle((0, 0, width, height), radius=radius, fill=255)
+    out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    out.paste(rgba, (0, 0), mask=mask)
+    return out
+
+
+def _strip_residual_grid_lines(im: Any, min_run: int = 36, max_alpha: int = 100) -> Any:
+    """Remove faint full-span H/V ghosts left after resize (lat/lon remnants)."""
+    rgba = im.convert("RGBA")
+    pixels = rgba.load()
+    width, height = rgba.size
+
+    def is_faint_grid(r: int, g: int, b: int, a: int) -> bool:
+        if a <= 8 or a > max_alpha:
+            return False
+        if r < 170 or g < 170 or b < 170:
+            return False
+        return abs(r - g) < 35 and abs(g - b) < 35
+
+    def clear_runs_vertical() -> None:
+        for x in range(width):
+            y = 0
+            while y < height:
+                if not is_faint_grid(*pixels[x, y]):
+                    y += 1
+                    continue
+                y0 = y
+                while y < height and is_faint_grid(*pixels[x, y]):
+                    y += 1
+                if y - y0 >= min_run:
+                    for yy in range(y0, y):
+                        pixels[x, yy] = (0, 0, 0, 0)
+
+    def clear_runs_horizontal() -> None:
+        for y in range(height):
+            x = 0
+            while x < width:
+                if not is_faint_grid(*pixels[x, y]):
+                    x += 1
+                    continue
+                x0 = x
+                while x < width and is_faint_grid(*pixels[x, y]):
+                    x += 1
+                if x - x0 >= min_run:
+                    for xx in range(x0, x):
+                        pixels[xx, y] = (0, 0, 0, 0)
+
+    clear_runs_vertical()
+    clear_runs_horizontal()
+
+    def faint_count_row(y: int) -> int:
+        return sum(1 for x in range(width) if is_faint_grid(*pixels[x, y]))
+
+    def faint_count_col(x: int) -> int:
+        return sum(1 for y in range(height) if is_faint_grid(*pixels[x, y]))
+
+    # Thin H/V bands (lat/lon): lots of faint white on a row/col vs neighbors
+    for y in range(2, height - 2):
+        faint = faint_count_row(y)
+        if faint < width * 0.10:
+            continue
+        if faint > faint_count_row(y - 2) * 1.8 and faint > faint_count_row(y + 2) * 1.8:
+            for x in range(width):
+                if is_faint_grid(*pixels[x, y]):
+                    pixels[x, y] = (0, 0, 0, 0)
+            # also clear 1px fringe
+            for yy in (y - 1, y + 1):
+                for x in range(width):
+                    if is_faint_grid(*pixels[x, yy]):
+                        pixels[x, yy] = (0, 0, 0, 0)
+
+    for x in range(2, width - 2):
+        faint = faint_count_col(x)
+        if faint < height * 0.10:
+            continue
+        if faint > faint_count_col(x - 2) * 1.8 and faint > faint_count_col(x + 2) * 1.8:
+            for y in range(height):
+                if is_faint_grid(*pixels[x, y]):
+                    pixels[x, y] = (0, 0, 0, 0)
+            for xx in (x - 1, x + 1):
+                for y in range(height):
+                    if is_faint_grid(*pixels[xx, y]):
+                        pixels[xx, y] = (0, 0, 0, 0)
+
+    # Degree labels (5S / 40E etc.) sit on the chart edges as small white glyphs
+    edge = max(28, width // 36)
+    for y in range(height):
+        for x in list(range(0, edge)) + list(range(width - edge, width)):
+            r, g, b, a = pixels[x, y]
+            if a > 0 and r > 160 and g > 160 and b > 160 and abs(r - g) < 40:
+                # Keep strong isobar ink near edges; drop soft label glyphs
+                if a < 230:
+                    pixels[x, y] = (0, 0, 0, 0)
+
+    return rgba
+
+
+def ensure_mms_synoptic_chart(force: bool = False) -> dict[str, Any]:
+    """
+    Build SWIO synoptic from free SYNOP/METAR obs (Ogimet + IEM) on a permanent basemap.
+    Returns {url, source_url, version, error}.
+    """
+    from app.weather_synoptic import prepare_observation_synoptic_png
+
+    cache_path = _synoptic_cache_dir() / _SYNOPTIC_FILENAME
+    meta_path = _synoptic_cache_dir() / "synoptic.meta"
+    now = time.time()
+
+    if not force and cache_path.is_file() and meta_path.is_file():
+        try:
+            meta_raw = meta_path.read_text(encoding="utf-8").strip().split("\n")
+            expires_at = float(meta_raw[0])
+            source_url = meta_raw[1] if len(meta_raw) > 1 else ""
+            style_ver = meta_raw[2] if len(meta_raw) > 2 else ""
+            if expires_at > now and style_ver == _SYNOPTIC_RESTYLE_VERSION:
+                version = int(cache_path.stat().st_mtime)
+                return {
+                    "url": f"/static/weather_cache/{_SYNOPTIC_FILENAME}?v={version}",
+                    "source_url": source_url,
+                    "version": version,
+                    "error": None,
+                }
+        except Exception:
+            pass
+
+    try:
+        png_bytes, info = prepare_observation_synoptic_png()
+        source_url = (
+            f"obs:{info.get('source')} ({info.get('obs_count', 0)} stations)"
+        )
+        cache_path.write_bytes(png_bytes)
+        meta_path.write_text(
+            f"{now + _SYNOPTIC_CACHE_TTL_SECONDS}\n{source_url}\n{_SYNOPTIC_RESTYLE_VERSION}\n",
+            encoding="utf-8",
+        )
+        version = int(cache_path.stat().st_mtime)
+        return {
+            "url": f"/static/weather_cache/{_SYNOPTIC_FILENAME}?v={version}",
+            "source_url": source_url,
+            "version": version,
+            "error": None,
+        }
+    except Exception as exc:
+        if cache_path.is_file():
+            version = int(cache_path.stat().st_mtime)
+            return {
+                "url": f"/static/weather_cache/{_SYNOPTIC_FILENAME}?v={version}",
+                "source_url": "",
+                "version": version,
+                "error": str(exc),
+            }
+        return {
+            "url": None,
+            "source_url": None,
+            "version": None,
+            "error": str(exc),
+        }
 
 
 def fetch_mms_bulletin() -> dict[str, Any]:
@@ -685,6 +1356,15 @@ def fetch_weather_forecast() -> dict[str, Any]:
     now = time.time()
     cached = _weather_forecast_cache.get("payload")
     if cached and _weather_forecast_cache.get("expires_at", 0) > now:
+        # Always refresh synoptic asset (style/version may change independently)
+        try:
+            synoptic = ensure_mms_synoptic_chart()
+            cached = dict(cached)
+            cached["synoptic_chart_url"] = synoptic.get("url")
+            cached["synoptic_chart_source"] = synoptic.get("source_url")
+            _weather_forecast_cache["payload"] = cached
+        except Exception:
+            pass
         return cached
 
     result: dict[str, Any] = {
@@ -694,6 +1374,8 @@ def fetch_weather_forecast() -> dict[str, Any]:
         "mms_today": None,
         "days": [],
         "days_rodrigues": [],
+        "synoptic_chart_url": None,
+        "synoptic_chart_source": None,
         "error": None,
     }
     errors: list[str] = []
@@ -707,6 +1389,17 @@ def fetch_weather_forecast() -> dict[str, Any]:
         humidity_stations = mms.get("mms_humidity_stations") or {}
     except Exception as exc:
         errors.append(f"MMS: {exc}")
+
+    try:
+        synoptic = ensure_mms_synoptic_chart()
+        result["synoptic_chart_url"] = synoptic.get("url")
+        result["synoptic_chart_source"] = synoptic.get("source_url")
+        if synoptic.get("error") and not synoptic.get("url"):
+            errors.append(f"MMS synoptic: {synoptic['error']}")
+        elif synoptic.get("error"):
+            errors.append(f"MMS synoptic (stale cache): {synoptic['error']}")
+    except Exception as exc:
+        errors.append(f"MMS synoptic: {exc}")
 
     mms_rod_today: dict[str, Any] = {}
     try:
@@ -756,13 +1449,21 @@ def fetch_weather_forecast() -> dict[str, Any]:
     except Exception as exc:
         errors.append(f"Rodrigues: {exc}")
 
-    # Today hero: Maurice (left) + Rodrigues (right) — prefer official MMS bulletins
+    # Today hero: Maurice only — max temp (left) + night temp / humidity (right)
     today = result.get("mms_today") if isinstance(result.get("mms_today"), dict) else {}
 
     mauritius = today_card_from_day(day0, "Île Maurice")
-    if today.get("temp_avg") is not None:
+    if today.get("temp_max") is not None:
+        mauritius["temp_max"] = today.get("temp_max")
+        mauritius["temp_display"] = today.get("temp_max_display") or today.get("temp_display") or mauritius["temp_display"]
+        mauritius["temp_max_display"] = mauritius["temp_display"]
+    elif today.get("temp_avg") is not None:
         mauritius["temp_avg"] = today.get("temp_avg")
         mauritius["temp_display"] = today.get("temp_display") or mauritius["temp_display"]
+        mauritius["temp_max_display"] = mauritius["temp_display"]
+    if today.get("temp_min") is not None:
+        mauritius["temp_min"] = today.get("temp_min")
+        mauritius["temp_night_display"] = today.get("temp_night_display") or f"{today.get('temp_min')}°C"
     if today.get("icon"):
         mauritius["icon"] = today["icon"]
     if today.get("condition") and today.get("condition") != "Variable":
@@ -772,7 +1473,11 @@ def fetch_weather_forecast() -> dict[str, Any]:
     if mau_hum is not None:
         mauritius["humidity"] = mau_hum
         mauritius["humidity_display"] = mau_hum_disp
+    elif day0.get("humidity") and day0.get("humidity") != "—":
+        # Tomorrow.io fallback, e.g. "78 %"
+        mauritius["humidity_display"] = str(day0.get("humidity")).replace(" ", "")
 
+    # Keep Rodrigues data available for API consumers, but hero UI no longer shows it.
     rodrigues = today_card_from_day(day0_rod, "Rodrigues")
     if mms_rod_today.get("temp_avg") is not None:
         rodrigues["temp_avg"] = mms_rod_today.get("temp_avg")
@@ -791,7 +1496,13 @@ def fetch_weather_forecast() -> dict[str, Any]:
             "icon": mauritius.get("icon"),
             "condition": mauritius.get("condition"),
             "temp_avg": mauritius.get("temp_avg"),
-            "temp_display": mauritius.get("temp_display"),
+            "temp_max": mauritius.get("temp_max"),
+            "temp_min": mauritius.get("temp_min"),
+            "temp_display": mauritius.get("temp_max_display") or mauritius.get("temp_display"),
+            "temp_max_display": mauritius.get("temp_max_display") or mauritius.get("temp_display"),
+            "temp_night_display": mauritius.get("temp_night_display"),
+            "humidity": mauritius.get("humidity"),
+            "humidity_display": mauritius.get("humidity_display"),
             "mauritius": mauritius,
             "rodrigues": rodrigues,
         }
@@ -800,6 +1511,42 @@ def fetch_weather_forecast() -> dict[str, Any]:
         today["date_label"] = day0.get("day_label")
     if not today.get("moon_icon"):
         today.update(moon_phase_for_date(datetime.now(MAURITIUS_TZ)))
+
+    # Wind: prefer MMS bulletin line, fallback to Tomorrow.io today values
+    wind_detail = next((d for d in (result.get("mms_details") or []) if d.get("key") == "wind"), None)
+    wind_info = None
+    if wind_detail and wind_detail.get("value"):
+        wind_info = {
+            "display": wind_detail.get("value"),
+            "speed": wind_detail.get("speed"),
+            "direction": wind_detail.get("direction"),
+            "degrees": wind_detail.get("degrees"),
+        }
+    elif isinstance(day0.get("wind"), dict) and day0["wind"].get("display"):
+        wind_info = day0["wind"]
+        details = result.setdefault("mms_details", [])
+        wind_item = {
+            "key": "wind",
+            "icon": "→",
+            "label": "Vent",
+            "value": wind_info["display"],
+            "speed": wind_info.get("speed"),
+            "direction": wind_info.get("direction"),
+            "degrees": wind_info.get("degrees"),
+        }
+        insert_at = next(
+            (i + 1 for i, d in enumerate(details) if d.get("key") == "sunrise"),
+            None,
+        )
+        if insert_at is None:
+            details.append(wind_item)
+        else:
+            details.insert(insert_at, wind_item)
+    if wind_info:
+        today["wind"] = wind_info
+        mauritius["wind"] = wind_info
+        today["mauritius"] = mauritius
+
     result["mms_today"] = today
 
     if errors and not result["mms_bulletin"] and not result["days"]:
