@@ -3672,10 +3672,8 @@
 
     function drawWeatherTodayHero(startY) {
       if (!getWeatherTodayHeroHeight()) return startY;
-      // Lift temperature panel above the text block, but never over logos/timestamp
-      const drawYBase = Math.max(getWeatherHeaderClearance(), startY - 250);
-      // Left stack (temp + sun + wind) up 100px; moon stays on original alignment
-      const drawY = Math.max(getWeatherHeaderClearance(), drawYBase - 100);
+      // Temp stack + moon are fixed to the header zone (independent of MÉTÉO text Y)
+      const drawY = getWeatherHeaderClearance();
       const left = 50;
       const right = canvas.width - 50;
       const mauritius = weatherToday.mauritius || {
@@ -3834,10 +3832,11 @@
         }
       }
 
-      // Right: moon phase stays on pre-lift day-temp alignment
-      const moonTempY = drawYBase + labelSize + gapLabelToDay;
-      const moonCenterX = right - moonIconSize / 2 + 2;
-      const moonCenterY = moonTempY + tempSize * 0.45 + 25;
+      // Right: moon + % fixed under top-right logo (never follows temp stack)
+      const topLogo = getPostTopRightLogoLayout();
+      const moonCenterX = topLogo.x + topLogo.width / 2;
+      const moonGapBelowLogo = 74;
+      const moonCenterY = topLogo.y + topLogo.height + moonGapBelowLogo + moonIconSize / 2;
       ctx.font = `500 ${moonIconSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
