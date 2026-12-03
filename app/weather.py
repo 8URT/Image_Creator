@@ -800,9 +800,6 @@ def _mms_condition_from_text(text: str) -> tuple[str, str]:
     return "Variable", "⛅"
 
 
-# Known new moon reference (UTC) for synodic-month phase estimate.
-_NEW_MOON_REF = datetime(2000, 1, 6, 18, 14, tzinfo=timezone.utc)
-_SYNODIC_MONTH_DAYS = 29.530588853
 _MOON_PHASES = (
     (0.0625, "Nouvelle lune", "🌑"),
     (0.1875, "Premier croissant", "🌒"),
@@ -815,28 +812,73 @@ _MOON_PHASES = (
     (1.0001, "Nouvelle lune", "🌑"),
 )
 
+# Legacy fallback only if PyEphem is unavailable
+_NEW_MOON_REF = datetime(2000, 1, 6, 18, 14, tzinfo=timezone.utc)
+_SYNODIC_MONTH_DAYS = 29.530588853
 
-def moon_phase_for_date(dt: datetime) -> dict[str, Any]:
-    """Approximate moon phase for a calendar date (Mauritius local day)."""
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=MAURITIUS_TZ)
-    utc = dt.astimezone(timezone.utc)
-    days = (utc - _NEW_MOON_REF).total_seconds() / 86400.0
-    phase = (days % _SYNODIC_MONTH_DAYS) / _SYNODIC_MONTH_DAYS
+
+def _moon_label_icon(phase_fraction: float) -> tuple[str, str]:
     label, icon = "Nouvelle lune", "🌑"
     for edge, name, emoji in _MOON_PHASES:
-        if phase < edge:
-            label, icon = name, emoji
-            break
-    illumination = round(abs(0.5 - abs(phase - 0.5)) * 2 * 100)
-    return {
-        "moon_phase": label,
-        "moon_icon": icon,
-        "moon_illumination": illumination,
-        # 0 = new, 0.5 = full, 1 = next new (for accurate lit-side drawing)
-        "moon_phase_fraction": round(phase, 4),
-        "moon_waxing": phase < 0.5,
-    }
+        if phase_fraction < edge:
+            return name, emoji
+    return label, icon
+
+
+def moon_phase_for_date(dt: datetime) -> dict[str, Any]:
+    """
+    Precise moon phase for a calendar date (Mauritius local noon).
+
+    Uses PyEphem lunar ephemeris: illuminated fraction + age in synodic cycle
+    between consecutive new moons (not a fixed-month approximation).
+    """
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=MAURITIUS_TZ)
+    # Evaluate at local noon so the "day" phase is stable for the bulletin date
+    local_noon = dt.astimezone(MAURITIUS_TZ).replace(
+        hour=12, minute=0, second=0, microsecond=0
+    )
+    utc = local_noon.astimezone(timezone.utc)
+
+    try:
+        import ephem  # type: ignore
+
+        ephem_date = ephem.Date(utc)
+        moon = ephem.Moon(ephem_date)
+        # Illuminated percentage from ephemeris (0–100)
+        illumination = int(round(float(moon.phase)))
+        illumination = max(0, min(100, illumination))
+
+        prev_new = ephem.previous_new_moon(ephem_date)
+        next_new = ephem.next_new_moon(ephem_date)
+        cycle_days = float(next_new - prev_new) or _SYNODIC_MONTH_DAYS
+        age_days = float(ephem_date - prev_new)
+        phase = (age_days / cycle_days) % 1.0
+        waxing = phase < 0.5
+
+        label, icon = _moon_label_icon(phase)
+        return {
+            "moon_phase": label,
+            "moon_icon": icon,
+            "moon_illumination": illumination,
+            "moon_phase_fraction": round(phase, 4),
+            "moon_waxing": waxing,
+            "moon_source": "ephem",
+        }
+    except Exception:
+        # Fallback: fixed synodic-month estimate
+        days = (utc - _NEW_MOON_REF).total_seconds() / 86400.0
+        phase = (days % _SYNODIC_MONTH_DAYS) / _SYNODIC_MONTH_DAYS
+        label, icon = _moon_label_icon(phase)
+        illumination = round(abs(0.5 - abs(phase - 0.5)) * 2 * 100)
+        return {
+            "moon_phase": label,
+            "moon_icon": icon,
+            "moon_illumination": illumination,
+            "moon_phase_fraction": round(phase, 4),
+            "moon_waxing": phase < 0.5,
+            "moon_source": "approx",
+        }
 
 
 def extract_mms_today_summary(
