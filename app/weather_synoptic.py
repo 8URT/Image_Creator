@@ -39,7 +39,7 @@ _LAND_GEOJSON_URL = (
 )
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageCreatorWeather/1.0)"}
-_SYNOPTIC_STYLE_VERSION = "obs-isobars-fullcanvas-v8"
+_SYNOPTIC_STYLE_VERSION = "obs-isobars-fullcanvas-v9"
 
 # Single place label (fixed geographic position)
 _MAURITIUS_LABEL = ("Maurice", _MU_LON, _MU_LAT, 22, 10, 8)
@@ -137,7 +137,8 @@ def _draw_mauritius_label(draw: ImageDraw.ImageDraw, width: int, height: int) ->
         return
     x, y = lonlat_to_xy(lon, lat, width, height)
     r = 3
-    draw.ellipse((x - r, y - r, x + r, y + r), fill=(255, 255, 255, 255))
+    # Match Weather Maker day-temp yellow
+    draw.ellipse((x - r, y - r, x + r, y + r), fill=(245, 197, 24, 255))
     draw.text((x + dx, y + dy), name, font=_load_font(size), fill=(255, 255, 255, 255))
 
 

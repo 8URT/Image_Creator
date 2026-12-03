@@ -927,7 +927,7 @@ def fetch_mms_synoptic_chart_url() -> str:
     return urljoin(MMS_BASE_URL, match.group(1).strip())
 
 
-_SYNOPTIC_RESTYLE_VERSION = "obs-isobars-fullcanvas-v8"
+_SYNOPTIC_RESTYLE_VERSION = "obs-isobars-fullcanvas-v9"
 
 
 def _crop_near_white_border(im: Any, threshold: int = 248) -> Any:

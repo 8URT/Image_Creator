@@ -3462,10 +3462,10 @@
     }
 
     function drawWindDirectionArrow(cx, cy, size, degrees) {
-      // Arrow points toward the named wind direction (e.g. NO → northwest)
+      // Wind bearing is where it comes FROM; arrow shows flow TO (+180°)
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate((Number(degrees) * Math.PI) / 180);
+      ctx.rotate(((Number(degrees) + 180) * Math.PI) / 180);
       ctx.fillStyle = '#FFFFFF';
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = Math.max(2, size * 0.12);
@@ -3506,22 +3506,15 @@
       if (!WEATHER_MODE || quoteModeEnabled || currentFormat !== 'social') {
         return { tideItems: [], sunItems: [], height: 0, allItems: [] };
       }
-      // Bottom chip row: pressure only (sunrise/sunset drawn under night temp)
-      const tideItems = [];
-      const sunItems = [];
-      const pressureItem = getWeatherDetailByKey('pressure');
-      const allItems = [...(pressureItem ? [pressureItem] : [])];
-      const rowHeight = 66;
-      const gapAboveDays = 14;
-      const height = allItems.length ? rowHeight + gapAboveDays : 0;
+      // Pressure lives in the temp meta row (after wind); bottom chip row unused
       return {
-        tideItems,
-        sunItems,
-        allItems,
-        height,
-        rowHeight,
+        tideItems: [],
+        sunItems: [],
+        allItems: [],
+        height: 0,
+        rowHeight: 66,
         rowGap: 0,
-        gapAboveDays,
+        gapAboveDays: 14,
         iconSize: 42,
         left: 36,
         right: 36,
@@ -3714,7 +3707,15 @@
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 0;
 
-      // Left stack: Température → day max → night → sun/wind (shared left edge)
+      // Left stack: MÉTÉO (overlaid above) → Température → day max → night → sun/wind
+      // MÉTÉO is drawn above drawY so Température and everything below stay fixed
+      const meteoSize = 44;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${meteoSize}px "Inter", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('MÉTÉO', left, drawY - 16);
+
       ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
       ctx.font = `500 ${labelSize}px "Inter", sans-serif`;
       ctx.textAlign = 'left';
@@ -3760,7 +3761,7 @@
         ctx.fillText(humidityDisplay, nightCursorX + itemGap, nightMidY);
       }
 
-      // Sunrise / sunset + wind — same left edge + same meta size as night row
+      // Sunrise / sunset + wind + pressure — same left edge + meta size as night row
       const sunriseItem = getWeatherDetailByKey('sunrise');
       const sunsetItem = getWeatherDetailByKey('sunset');
       const sunriseValue = (sunriseItem && sunriseItem.value) || '';
@@ -3789,7 +3790,9 @@
         || (windItem && windItem.value)
         || (windFromToday && windFromToday.display)
         || '';
-      if (sunriseValue || sunsetValue || windDisplay) {
+      const pressureItem = getWeatherDetailByKey('pressure');
+      const pressureDisplay = (pressureItem && pressureItem.value) || '';
+      if (sunriseValue || sunsetValue || windDisplay || pressureDisplay) {
         const sunRowY = nightY + metaSize + gapNightToMeta;
         let sunX = left;
         ctx.textAlign = 'left';
@@ -3813,25 +3816,46 @@
           sunX += ctx.measureText(sunTimes).width + groupGap;
         }
         if (windDisplay) {
-          const windImg = weatherDetailIcons.wind;
-          if (windImg && windImg.complete && windImg.naturalWidth > 0) {
-            ctx.drawImage(
-              windImg,
-              sunX,
-              sunRowY - metaIconSize / 2,
-              metaIconSize,
-              metaIconSize
-            );
-            sunX += metaIconSize + itemGap;
-          } else if (windDegrees != null) {
+          if (windDegrees != null) {
             drawWindDirectionArrow(sunX + metaIconSize / 2, sunRowY, metaIconSize, windDegrees);
             sunX += metaIconSize + itemGap;
+          } else {
+            const windImg = weatherDetailIcons.wind;
+            if (windImg && windImg.complete && windImg.naturalWidth > 0) {
+              ctx.drawImage(
+                windImg,
+                sunX,
+                sunRowY - metaIconSize / 2,
+                metaIconSize,
+                metaIconSize
+              );
+              sunX += metaIconSize + itemGap;
+            }
           }
           ctx.font = `500 ${metaSize}px "Inter", sans-serif`;
           ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
           ctx.fillText(windDisplay, sunX, sunRowY);
+          sunX += ctx.measureText(windDisplay).width + groupGap;
+        }
+        if (pressureDisplay) {
+          const pressureImg = weatherDetailIcons.pressure;
+          if (pressureImg && pressureImg.complete && pressureImg.naturalWidth > 0) {
+            ctx.drawImage(
+              pressureImg,
+              sunX,
+              sunRowY - metaIconSize / 2,
+              metaIconSize,
+              metaIconSize
+            );
+            sunX += metaIconSize + itemGap;
+          }
+          ctx.font = `500 ${metaSize}px "Inter", sans-serif`;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(pressureDisplay, sunX, sunRowY);
         }
       }
 
