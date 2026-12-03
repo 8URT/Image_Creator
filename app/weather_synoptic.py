@@ -39,7 +39,7 @@ _LAND_GEOJSON_URL = (
 )
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageCreatorWeather/1.0)"}
-_SYNOPTIC_STYLE_VERSION = "obs-isobars-fullcanvas-v9"
+_SYNOPTIC_STYLE_VERSION = "obs-isobars-fullcanvas-v10"
 
 # Single place label (fixed geographic position)
 _MAURITIUS_LABEL = ("Maurice", _MU_LON, _MU_LAT, 22, 10, 8)
@@ -537,7 +537,7 @@ def prepare_observation_synoptic_png() -> tuple[bytes, dict[str, Any]]:
     basemap = ensure_synoptic_basemap(width, height, force=True)
     if len(obs) < 3:
         out = basemap.copy()
-        _draw_mauritius_label(ImageDraw.Draw(out), width, height)
+        # Maurice label drawn on canvas at 100% (map itself is 80%)
         buf = io.BytesIO()
         out.save(buf, format="PNG", optimize=True)
         return buf.getvalue(), {
@@ -550,7 +550,7 @@ def prepare_observation_synoptic_png() -> tuple[bytes, dict[str, Any]]:
     out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     out.alpha_composite(basemap)
     out.alpha_composite(overlay)
-    _draw_mauritius_label(ImageDraw.Draw(out), width, height)
+    # Maurice label drawn on canvas at 100% (map itself is 80%)
     buf = io.BytesIO()
     out.save(buf, format="PNG", optimize=True)
     sources = sorted({o["source"] for o in obs})

@@ -230,6 +230,7 @@ def fetch_tomorrow_weather_forecast(location: str | None = None) -> list[dict]:
                     "windSpeedAvg",
                     "windSpeedMax",
                     "windDirectionAvg",
+                    "uvIndexMax",
                 ]
             ),
         },
@@ -402,6 +403,7 @@ def normalize_forecast_days(
                 "precipitation": _precip_string(values),
                 "humidity": _humidity_string(values),
                 "wind": _wind_from_tomorrow_values(values),
+                "uv_index": _round_temp(values.get("uvIndexMax")),
             }
         )
         if len(normalized) >= max_days:
@@ -693,7 +695,8 @@ def extract_mms_details(page_text: str) -> list[dict[str, str]]:
             "pressure",
             "📉",
             "Pression",
-            r"(?i)(?:la\s+)?pression\s+atmosph[ée]rique(?:\s+[àa]\s+\S+)?\s*:\s*(.+?)(?=\n|$)",
+            # MMS wording varies: "La pression atmosphérique à … :" or shorter "Pression :"
+            r"(?i)(?:la\s+)?pression(?:\s+atmosph[ée]rique)?(?:\s+[àa]\s+[^\n:]{0,40})?\s*:\s*(.+?)(?=\n|$)",
         ),
     ]
     details: list[dict[str, str]] = []
@@ -825,10 +828,14 @@ def moon_phase_for_date(dt: datetime) -> dict[str, Any]:
         if phase < edge:
             label, icon = name, emoji
             break
+    illumination = round(abs(0.5 - abs(phase - 0.5)) * 2 * 100)
     return {
         "moon_phase": label,
         "moon_icon": icon,
-        "moon_illumination": round(abs(0.5 - abs(phase - 0.5)) * 2 * 100),
+        "moon_illumination": illumination,
+        # 0 = new, 0.5 = full, 1 = next new (for accurate lit-side drawing)
+        "moon_phase_fraction": round(phase, 4),
+        "moon_waxing": phase < 0.5,
     }
 
 
@@ -927,7 +934,7 @@ def fetch_mms_synoptic_chart_url() -> str:
     return urljoin(MMS_BASE_URL, match.group(1).strip())
 
 
-_SYNOPTIC_RESTYLE_VERSION = "obs-isobars-fullcanvas-v9"
+_SYNOPTIC_RESTYLE_VERSION = "obs-isobars-fullcanvas-v10"
 
 
 def _crop_near_white_border(im: Any, threshold: int = 248) -> Any:
@@ -1352,6 +1359,92 @@ def fetch_mms_rodrigues_bulletin() -> dict[str, Any]:
     }
 
 
+def _mauritius_mslp_from_obs() -> str | None:
+    """Fallback pressure from Mauritius SYNOP/METAR when MMS bulletin omits it."""
+    try:
+        from app.weather_synoptic import collect_surface_pressure_obs
+    except Exception:
+        return None
+    try:
+        obs = collect_surface_pressure_obs()
+    except Exception:
+        return None
+    prefer_ids = {"61990", "FIMP"}
+    preferred = [o for o in obs if str(o.get("id", "")).upper() in prefer_ids]
+    candidates = preferred or [
+        o for o in obs
+        if o.get("lon") is not None and o.get("lat") is not None
+        and 57.0 <= float(o["lon"]) <= 58.0 and -21.0 <= float(o["lat"]) <= -19.5
+    ]
+    if not candidates:
+        return None
+    # Prefer newest observation
+    candidates.sort(key=lambda o: o.get("time") or "", reverse=True)
+    try:
+        mslp = float(candidates[0]["mslp"])
+    except (TypeError, ValueError, KeyError):
+        return None
+    if mslp < 950 or mslp > 1055:
+        return None
+    return f"{int(round(mslp))} hPa"
+
+
+def fetch_mauritius_uv_index() -> dict[str, Any] | None:
+    """Daily max UV for Mauritius (Open-Meteo — no API key)."""
+    try:
+        response = requests.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": -20.1609,
+                "longitude": 57.5012,
+                "daily": "uv_index_max",
+                "timezone": "Indian/Mauritius",
+                "forecast_days": 1,
+            },
+            timeout=12,
+            headers=_MMS_HEADERS,
+        )
+        response.raise_for_status()
+        daily = (response.json() or {}).get("daily") or {}
+        values = daily.get("uv_index_max") or []
+        if not values or values[0] is None:
+            return None
+        uv = float(values[0])
+        if uv < 0 or uv > 20:
+            return None
+        # Round to nearest integer for the post (e.g. 7.7 → 8)
+        uv_i = int(round(uv))
+        return {
+            "uv_index": uv_i,
+            "display": f"UV {uv_i}",
+        }
+    except Exception:
+        return None
+
+
+def _ensure_detail(
+    details: list[dict[str, Any]],
+    item: dict[str, Any],
+    *,
+    after_keys: tuple[str, ...],
+) -> None:
+    """Insert or replace a detail by key, preferring position after given keys."""
+    key = item.get("key")
+    details[:] = [d for d in details if d.get("key") != key]
+    insert_at = None
+    for after in after_keys:
+        insert_at = next(
+            (i + 1 for i, d in enumerate(details) if d.get("key") == after),
+            None,
+        )
+        if insert_at is not None:
+            break
+    if insert_at is None:
+        details.append(item)
+    else:
+        details.insert(insert_at, item)
+
+
 def fetch_weather_forecast() -> dict[str, Any]:
     now = time.time()
     cached = _weather_forecast_cache.get("payload")
@@ -1545,6 +1638,48 @@ def fetch_weather_forecast() -> dict[str, Any]:
     if wind_info:
         today["wind"] = wind_info
         mauritius["wind"] = wind_info
+        today["mauritius"] = mauritius
+
+    # Pressure: MMS bulletin first; if missing, Mauritius station MSLP from obs
+    details = result.setdefault("mms_details", [])
+    has_pressure = any(d.get("key") == "pressure" and d.get("value") for d in details)
+    if not has_pressure:
+        obs_pressure = _mauritius_mslp_from_obs()
+        if obs_pressure:
+            _ensure_detail(
+                details,
+                {
+                    "key": "pressure",
+                    "icon": "📉",
+                    "label": "Pression",
+                    "value": obs_pressure,
+                },
+                after_keys=("wind", "sunrise"),
+            )
+
+    # UV index after pressure (Open-Meteo, or Tomorrow.io today if present)
+    uv_info = fetch_mauritius_uv_index()
+    if not uv_info and isinstance(day0.get("uv_index"), int):
+        uv_info = {
+            "uv_index": day0["uv_index"],
+            "display": f"UV {day0['uv_index']}",
+        }
+    if uv_info and uv_info.get("display"):
+        _ensure_detail(
+            details,
+            {
+                "key": "uv",
+                "icon": "🔆",
+                "label": "UV",
+                "value": uv_info["display"],
+                "uv_index": uv_info.get("uv_index"),
+            },
+            after_keys=("pressure", "wind", "sunrise"),
+        )
+        today["uv_index"] = uv_info.get("uv_index")
+        today["uv_display"] = uv_info["display"]
+        mauritius["uv_index"] = uv_info.get("uv_index")
+        mauritius["uv_display"] = uv_info["display"]
         today["mauritius"] = mauritius
 
     result["mms_today"] = today

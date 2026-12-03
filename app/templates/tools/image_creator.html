@@ -3486,6 +3486,58 @@
       ctx.restore();
     }
 
+    function drawWeatherMoonPhase(cx, cy, diskDiameter, illuminationPct, phaseFraction, waxing) {
+      // Southern Hemisphere (Mauritius): waxing lit LEFT, waning lit RIGHT
+      // Disk width matches top-right logo; emoji scaled to fill that circle
+      const illum = Math.max(0, Math.min(100, Number(illuminationPct) || 0)) / 100;
+      let pf = Number.isFinite(Number(phaseFraction))
+        ? ((Number(phaseFraction) % 1) + 1) % 1
+        : (waxing === false ? 1 - illum / 2 : illum / 2);
+      const cosP = Math.cos(pf * Math.PI * 2);
+      const isWaxing = pf < 0.5;
+      const radius = diskDiameter / 2;
+      // Emoji visual disk ≈ 72% of font size → size font so disk == diskDiameter
+      const emojiSize = Math.round(diskDiameter / 0.72);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.clip();
+
+      ctx.font = `500 ${emojiSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🌕', cx, cy + emojiSize * 0.02);
+
+      if (illum < 0.995) {
+        const rx = Math.max(0.5, Math.abs(cosP) * radius);
+        ctx.beginPath();
+        if (illum <= 0.01) {
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        } else if (isWaxing) {
+          // Lit LEFT, night RIGHT
+          ctx.arc(cx, cy, radius, -Math.PI / 2, Math.PI / 2, false);
+          if (cosP > 0) {
+            ctx.ellipse(cx, cy, rx, radius, 0, Math.PI / 2, -Math.PI / 2, false);
+          } else {
+            ctx.ellipse(cx, cy, rx, radius, 0, Math.PI / 2, -Math.PI / 2, true);
+          }
+        } else {
+          // Lit RIGHT, night LEFT
+          ctx.arc(cx, cy, radius, -Math.PI / 2, Math.PI / 2, true);
+          if (cosP > 0) {
+            ctx.ellipse(cx, cy, rx, radius, 0, Math.PI / 2, -Math.PI / 2, true);
+          } else {
+            ctx.ellipse(cx, cy, rx, radius, 0, Math.PI / 2, -Math.PI / 2, false);
+          }
+        }
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(8, 12, 22, 0.82)';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     function fillRoundRect(x, y, w, h, r) {
       const radius = Math.min(r, w / 2, h / 2);
       ctx.beginPath();
@@ -3653,6 +3705,50 @@
       return getWeatherTempStackHeight() + 80;
     }
 
+    // Synoptic map projection (matches app/weather_synoptic.py)
+    const WEATHER_SYNOPTIC_BOUNDS = {
+      lonW: 16.3,
+      lonE: 126.3,
+      latN: 59.5,
+      latS: -78.0,
+      muLon: 57.55,
+      muLat: -20.25,
+    };
+
+    function weatherLonLatToCanvasXY(lon, lat, layout) {
+      const { lonW, lonE, latN, latS } = WEATHER_SYNOPTIC_BOUNDS;
+      const x = layout.x + ((lon - lonW) / (lonE - lonW)) * layout.width;
+      const y = layout.y + ((latN - lat) / (latN - latS)) * layout.height;
+      return { x, y };
+    }
+
+    function drawWeatherMauritiusMarker(layout) {
+      if (!layout) return;
+      const { muLon, muLat } = WEATHER_SYNOPTIC_BOUNDS;
+      const { x, y } = weatherLonLatToCanvasXY(muLon, muLat, layout);
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      // Minimal bright yellow dot
+      ctx.fillStyle = '#FFE600';
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      // "Maurice" label — original map style (22px, +10/+8)
+      ctx.font = '22px Arial, Helvetica, sans-serif';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.fillText('Maurice', x + 10, y + 8);
+      ctx.restore();
+    }
+
     function drawWeatherSynopticChart() {
       const layout = getWeatherSynopticLayout();
       if (!layout) return;
@@ -3664,6 +3760,7 @@
       ctx.globalAlpha = layout.opacity != null ? layout.opacity : 0.8;
       ctx.drawImage(weatherSynopticImage, layout.x, layout.y, layout.width, layout.height);
       ctx.restore();
+      // Marker drawn later (after dark panels) so it stays bright
     }
 
     function drawWeatherTodayHero(startY) {
@@ -3688,8 +3785,12 @@
       const moonIllumination = Number.isFinite(Number(weatherToday.moon_illumination))
         ? Math.round(Number(weatherToday.moon_illumination))
         : null;
+      const moonPhaseFraction = Number.isFinite(Number(weatherToday.moon_phase_fraction))
+        ? Number(weatherToday.moon_phase_fraction)
+        : null;
+      const moonWaxing = weatherToday.moon_waxing !== false;
       const weatherIconSize = 96;
-      const moonIconSize = 100; // Match top-right logo width
+      const moonIconSize = 100; // fallback; real size taken from logo width below
       const labelSize = 24;
       const tempSize = 96;
       // Night / humidity / sun / wind share one size for a clean stack
@@ -3792,7 +3893,12 @@
         || '';
       const pressureItem = getWeatherDetailByKey('pressure');
       const pressureDisplay = (pressureItem && pressureItem.value) || '';
-      if (sunriseValue || sunsetValue || windDisplay || pressureDisplay) {
+      const uvItem = getWeatherDetailByKey('uv');
+      const uvDisplay = (uvItem && uvItem.value)
+        || (weatherToday.mauritius && weatherToday.mauritius.uv_display)
+        || weatherToday.uv_display
+        || '';
+      if (sunriseValue || sunsetValue || windDisplay || pressureDisplay || uvDisplay) {
         const sunRowY = nightY + metaSize + gapNightToMeta;
         let sunX = left;
         ctx.textAlign = 'left';
@@ -3856,24 +3962,52 @@
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
           ctx.fillText(pressureDisplay, sunX, sunRowY);
+          sunX += ctx.measureText(pressureDisplay).width + groupGap;
+        }
+        if (uvDisplay) {
+          ctx.font = `500 ${metaIconSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText('🔆', sunX, sunRowY);
+          sunX += ctx.measureText('🔆').width + itemGap;
+          ctx.font = `500 ${metaSize}px "Inter", sans-serif`;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(uvDisplay, sunX, sunRowY);
         }
       }
 
-      // Right: moon + % fixed under top-right logo (never follows temp stack)
+      // Right: moon disk = same width as top-right logo, horizontally aligned with max temp
       const topLogo = getPostTopRightLogoLayout();
+      const moonDiskSize = topLogo.width; // 100px — match logo width exactly
       const moonCenterX = topLogo.x + topLogo.width / 2;
-      const moonGapBelowLogo = 74;
-      const moonCenterY = topLogo.y + topLogo.height + moonGapBelowLogo + moonIconSize / 2;
-      ctx.font = `500 ${moonIconSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(moonIcon, moonCenterX, moonCenterY);
+      const moonCenterY = dayMidY;
       if (moonIllumination != null) {
+        drawWeatherMoonPhase(
+          moonCenterX,
+          moonCenterY,
+          moonDiskSize,
+          moonIllumination,
+          moonPhaseFraction,
+          moonWaxing
+        );
         ctx.font = '500 28px "Inter", sans-serif';
         ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        ctx.fillText(`${moonIllumination}%`, moonCenterX, moonCenterY + moonIconSize / 2 + 4);
+        ctx.fillText(`${moonIllumination}%`, moonCenterX, moonCenterY + moonDiskSize / 2 + 8);
+      } else {
+        const emojiSize = Math.round(moonDiskSize / 0.72);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(moonCenterX, moonCenterY, moonDiskSize / 2, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.font = `500 ${emojiSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(moonIcon, moonCenterX, moonCenterY + emojiSize * 0.02);
+        ctx.restore();
       }
 
       ctx.restore();
@@ -4666,6 +4800,8 @@
             ctx.fillRect(0, canvas.height - weatherBlocHeight, canvas.width, weatherBlocHeight);
             ctx.restore();
           }
+          // Bright Mauritius marker above map + dark panels
+          drawWeatherMauritiusMarker(getWeatherSynopticLayout());
         }
 
         ctx.textAlign = align;
