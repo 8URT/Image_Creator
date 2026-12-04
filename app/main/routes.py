@@ -86,7 +86,8 @@ def weather_creator():
 @login_required
 def api_weather():
     """Fetch MMS French bulletin excerpt + Tomorrow.io multi-day forecast."""
-    result = fetch_weather_forecast()
+    force = request.args.get('refresh') in ('1', 'true', 'yes')
+    result = fetch_weather_forecast(force=force)
     if result.get('error') and not result.get('days') and not result.get('mms_bulletin'):
         return jsonify({
             'success': False,

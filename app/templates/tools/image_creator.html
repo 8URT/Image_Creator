@@ -2444,7 +2444,7 @@
         fetchWeatherButton.disabled = true;
         if (weatherFetchStatus) weatherFetchStatus.textContent = 'Fetching MMS bulletin…';
         try {
-          const response = await fetch('/api/weather', { credentials: 'same-origin' });
+          const response = await fetch('/api/weather?refresh=1', { credentials: 'same-origin' });
           const data = await response.json();
           if (!response.ok || !data.success) {
             throw new Error(data.error || 'Weather fetch failed');

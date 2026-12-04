@@ -23,7 +23,16 @@ MMS_RODRIGUES_BULLETIN_URL = (
 )
 MMS_SYNOPTIC_PAGE_URL = "https://metservice.intnet.mu/synoptic-chart.php"
 MMS_BASE_URL = "https://metservice.intnet.mu/"
-_MMS_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageCreatorWeather/1.0)"}
+_MMS_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Cache-Control": "no-cache, no-store, must-revalidate",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
 _SYNOPTIC_CACHE_TTL_SECONDS = 6 * 3600
 _SYNOPTIC_FILENAME = "synoptic.png"
 
@@ -943,8 +952,10 @@ def extract_mms_today_summary(
 
 
 def _fetch_mms_page(url: str) -> str:
+    # Bust intermediate caches on MMS (pages often send max-age=7200)
+    sep = "&" if "?" in url else "?"
     response = requests.get(
-        url,
+        f"{url}{sep}_={int(time.time())}",
         timeout=20,
         headers=_MMS_HEADERS,
     )
@@ -1487,10 +1498,14 @@ def _ensure_detail(
         details.insert(insert_at, item)
 
 
-def fetch_weather_forecast() -> dict[str, Any]:
+def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
     now = time.time()
     cached = _weather_forecast_cache.get("payload")
-    if cached and _weather_forecast_cache.get("expires_at", 0) > now:
+    if (
+        not force
+        and cached
+        and _weather_forecast_cache.get("expires_at", 0) > now
+    ):
         # Always refresh synoptic asset (style/version may change independently)
         try:
             synoptic = ensure_mms_synoptic_chart()
@@ -1526,7 +1541,7 @@ def fetch_weather_forecast() -> dict[str, Any]:
         errors.append(f"MMS: {exc}")
 
     try:
-        synoptic = ensure_mms_synoptic_chart()
+        synoptic = ensure_mms_synoptic_chart(force=force)
         result["synoptic_chart_url"] = synoptic.get("url")
         result["synoptic_chart_source"] = synoptic.get("source_url")
         if synoptic.get("error") and not synoptic.get("url"):
