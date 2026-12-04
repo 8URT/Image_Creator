@@ -6,7 +6,7 @@ from app import db
 from app.budget_catalog import BUDGET_ROOT, load_budget_catalog, is_allowed_budget_media_path
 from app.weather import ensure_mms_synoptic_chart, fetch_weather_forecast
 from app.weather_cyclones import fetch_active_cyclones
-from app.mms_cyclone import fetch_mms_current_cyclone
+from app.mms_cyclone import enrich_mms_storm_with_positions, fetch_mms_current_cyclone
 from datetime import datetime
 
 @bp.route('/')
@@ -179,13 +179,23 @@ def api_cyclone():
     except Exception as exc:
         synoptic = {'url': None, 'source_url': None, 'error': str(exc)}
 
+    storm = enrich_mms_storm_with_positions(
+        mms.get('storm'),
+        positions.get('cyclones') or [],
+    )
+    mms_error = mms.get('error')
+    if mms.get('kept_newer_bulletin') and mms_error:
+        # Soft warning — still a successful payload
+        pass
+
     ok = bool(mms.get('success') or positions.get('cyclones') or synoptic.get('url'))
     return jsonify({
         'success': ok,
-        'mms_active': bool(mms.get('active')),
-        'mms_storm': mms.get('storm'),
+        'mms_active': bool(mms.get('active') or bool(storm)),
+        'mms_storm': storm,
         'mms_source_url': mms.get('source_url') or 'https://metservice.intnet.mu/current-cyclone.php',
-        'mms_error': mms.get('error'),
+        'mms_error': mms_error,
+        'mms_kept_newer_bulletin': bool(mms.get('kept_newer_bulletin')),
         'cyclones': positions.get('cyclones') or [],
         'positions_source': positions.get('source'),
         'positions_error': positions.get('error'),
