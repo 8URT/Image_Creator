@@ -2228,7 +2228,7 @@
           x: Math.round((canvas.width - cropW) / 2),
           y: Math.round((canvas.height - cropH) / 2),
           gapAbove: 0,
-          opacity: 1,
+          opacity: 0.8,
           crop: { sx, sy, sw: cropW, sh: cropH },
           sourceWidth: srcW,
           sourceHeight: srcH,
@@ -4091,8 +4091,7 @@
         const color = weatherCycloneColor(storm.category);
         const track = Array.isArray(storm.track) ? storm.track : [];
         if (track.length > 1) {
-          ctx.beginPath();
-          let started = false;
+          const trackPts = [];
           track.forEach((pt) => {
             const plat = Number(pt.lat);
             const plon = Number(pt.lon);
@@ -4103,19 +4102,37 @@
                 || p.y < layout.y - 40 || p.y > layout.y + layout.height + 40) {
               return;
             }
-            if (!started) {
-              ctx.moveTo(p.x, p.y);
-              started = true;
-            } else {
-              ctx.lineTo(p.x, p.y);
-            }
+            trackPts.push(p);
           });
-          if (started) {
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 4]);
+          if (trackPts.length > 1) {
+            // Dark understroke for contrast on light isobars
+            ctx.beginPath();
+            trackPts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+            ctx.lineWidth = 5;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.setLineDash([]);
+            ctx.stroke();
+
+            ctx.beginPath();
+            trackPts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.setLineDash([8, 5]);
             ctx.stroke();
             ctx.setLineDash([]);
+
+            // Past fixes as dots (skip current — drawn as cyclone symbol)
+            trackPts.slice(0, -1).forEach((p) => {
+              ctx.beginPath();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.strokeStyle = color;
+              ctx.lineWidth = 2;
+              ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            });
           }
         }
 
