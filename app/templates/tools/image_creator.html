@@ -589,6 +589,25 @@
             </button>
             <p id="cycloneFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
             <div id="mmsCyclonePreview" class="space-y-1 text-xs text-gray-600 hidden"></div>
+
+            <div class="mt-3 pt-3 border-t border-gray-200 space-y-3">
+              <div>
+                <label for="cycloneRemarksInput" class="block font-bold text-gray-600 mb-1 text-xs">MMS brief</label>
+                <textarea id="cycloneRemarksInput" rows="4" maxlength="900" placeholder="Mauritius Meteorological Services remarks…" class="w-full px-3 py-2 border border-gray-300 rounded focus:border-blue-500 focus:ring-1 focus:ring-blue-100 transition-all duration-300 resize-y min-h-[80px] text-sm"></textarea>
+              </div>
+              <div>
+                <label class="block font-bold text-gray-600 mb-1 text-xs">MMS brief size: <span id="cycloneRemarksSizeValue">24</span>px</label>
+                <input type="range" id="cycloneRemarksSize" min="14" max="40" value="24" step="1" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer slider" />
+              </div>
+              <div>
+                <label for="cycloneTintColor" class="block font-bold text-gray-600 mb-1 text-xs">Canvas tint</label>
+                <div class="flex items-center gap-2">
+                  <input type="color" id="cycloneTintColor" value="#2A7CBB" class="h-9 w-12 border border-gray-300 rounded cursor-pointer bg-white p-0.5" title="Main canvas tint" />
+                  <span id="cycloneTintColorHex" class="text-xs text-gray-500 font-mono">#2A7CBB</span>
+                </div>
+              </div>
+            </div>
+
             <div class="mt-3 pt-3 border-t border-gray-200">
               <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
                 <span class="text-xs font-bold text-gray-600">Cyclones (carte)</span>
@@ -2362,9 +2381,39 @@
       const fetchCycloneButton = document.getElementById('fetchCycloneButton');
       const cycloneFetchStatus = document.getElementById('cycloneFetchStatus');
       const mmsCyclonePreview = document.getElementById('mmsCyclonePreview');
+      const cycloneRemarksInput = document.getElementById('cycloneRemarksInput');
+      const cycloneRemarksSize = document.getElementById('cycloneRemarksSize');
+      const cycloneRemarksSizeValue = document.getElementById('cycloneRemarksSizeValue');
+      const cycloneTintColor = document.getElementById('cycloneTintColor');
+      const cycloneTintColorHex = document.getElementById('cycloneTintColorHex');
       const cycloneLayerToggle = document.getElementById('cycloneLayerToggle');
       const cycloneLayerStatus = document.getElementById('cycloneLayerStatus');
       const cycloneToggleList = document.getElementById('cycloneToggleList');
+
+      function applyCycloneCanvasTint(color) {
+        const tint = (color && /^#[0-9A-Fa-f]{6}$/.test(color)) ? color : '#2A7CBB';
+        if (cycloneTintColor) cycloneTintColor.value = tint;
+        if (cycloneTintColorHex) cycloneTintColorHex.textContent = tint.toUpperCase();
+        // Solid tint under the map (replaces the default blue gradient image)
+        uploadedImage = null;
+        setImageBackground(tint);
+        setGradientBackground(tint);
+      }
+
+      if (cycloneRemarksInput) {
+        cycloneRemarksInput.addEventListener('input', () => drawCanvas());
+      }
+      if (cycloneRemarksSize && cycloneRemarksSizeValue) {
+        cycloneRemarksSize.addEventListener('input', () => {
+          cycloneRemarksSizeValue.textContent = cycloneRemarksSize.value;
+          drawCanvas();
+        });
+      }
+      if (cycloneTintColor) {
+        const onTint = () => applyCycloneCanvasTint(cycloneTintColor.value);
+        cycloneTintColor.addEventListener('input', onTint);
+        cycloneTintColor.addEventListener('change', onTint);
+      }
 
       if (cycloneLayerToggle) {
         weatherCyclonesEnabled = !!cycloneLayerToggle.checked;
@@ -2475,11 +2524,15 @@
           if (subtitleInput) subtitleInput.value = 'Cyclone';
           if (titleInput) titleInput.value = 'Aucun système actif (MMS)';
           if (excerptInput) excerptInput.value = '';
+          if (cycloneRemarksInput) cycloneRemarksInput.value = '';
           return;
         }
         if (subtitleInput) subtitleInput.value = storm.class_fr || storm.class_en || 'Cyclone';
         if (titleInput) titleInput.value = storm.name || 'Système tropical';
         if (excerptInput) excerptInput.value = storm.datetime || '';
+        if (cycloneRemarksInput) {
+          cycloneRemarksInput.value = storm.remarks ? String(storm.remarks).trim() : '';
+        }
       }
 
       async function fetchCycloneAndApply() {
@@ -4001,6 +4054,109 @@
       };
     }
 
+    function weatherDestinationLonLat(lon, lat, bearingDeg, distanceKm) {
+      const R = 6371;
+      const δ = distanceKm / R;
+      const θ = (bearingDeg * Math.PI) / 180;
+      const φ1 = (lat * Math.PI) / 180;
+      const λ1 = (lon * Math.PI) / 180;
+      const sinφ2 = Math.sin(φ1) * Math.cos(δ) + Math.cos(φ1) * Math.sin(δ) * Math.cos(θ);
+      const φ2 = Math.asin(Math.min(1, Math.max(-1, sinφ2)));
+      const λ2 = λ1 + Math.atan2(
+        Math.sin(θ) * Math.sin(δ) * Math.cos(φ1),
+        Math.cos(δ) - Math.sin(φ1) * Math.sin(φ2)
+      );
+      let outLon = (λ2 * 180) / Math.PI;
+      outLon = ((outLon + 540) % 360) - 180;
+      return { lon: outLon, lat: (φ2 * 180) / Math.PI };
+    }
+
+    function drawWeatherMapReferenceLayers(layout) {
+      // Dim lat/lon grid + Mauritius range rings — under the synoptic PNG
+      if (!CYCLONE_MODE || !layout) return;
+      const { lonW, lonE, latN, latS, muLon, muLat } = WEATHER_SYNOPTIC_BOUNDS;
+      const gridStep = 10;
+      const ringKm = [100, 500, 1000, 1500, 2000];
+      const labeledRingKm = { 100: true, 2000: true };
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(layout.x, layout.y, layout.width, layout.height);
+      ctx.clip();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'miter';
+
+      // Longitude / latitude grid
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.font = '11px Arial, Helvetica, sans-serif';
+      ctx.textBaseline = 'top';
+
+      const lonStart = Math.ceil(lonW / gridStep) * gridStep;
+      for (let lon = lonStart; lon <= lonE; lon += gridStep) {
+        const a = weatherLonLatToCanvasXY(lon, latN, layout);
+        const b = weatherLonLatToCanvasXY(lon, latS, layout);
+        ctx.beginPath();
+        ctx.moveTo(a.x, layout.y);
+        ctx.lineTo(b.x, layout.y + layout.height);
+        ctx.stroke();
+        const label = `${Math.abs(lon)}°${lon < 0 ? 'W' : 'E'}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(label, a.x, layout.y + 6);
+      }
+
+      const latStart = Math.ceil(latS / gridStep) * gridStep;
+      for (let lat = latStart; lat <= latN; lat += gridStep) {
+        const a = weatherLonLatToCanvasXY(lonW, lat, layout);
+        const b = weatherLonLatToCanvasXY(lonE, lat, layout);
+        ctx.beginPath();
+        ctx.moveTo(layout.x, a.y);
+        ctx.lineTo(layout.x + layout.width, b.y);
+        ctx.stroke();
+        if (Math.abs(lat) < 0.001) continue;
+        const label = `${Math.abs(lat)}°${lat < 0 ? 'S' : 'N'}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(label, layout.x + 6, a.y + 3);
+      }
+
+      // Distance circles around Mauritius — round on canvas (km via N–S scale)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1.4;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+
+      const muPt = weatherLonLatToCanvasXY(muLon, muLat, layout);
+      ringKm.forEach((km) => {
+        const north = weatherDestinationLonLat(muLon, muLat, 0, km);
+        const northPt = weatherLonLatToCanvasXY(north.lon, north.lat, layout);
+        const radius = Math.abs(muPt.y - northPt.y);
+        if (!(radius > 1)) return;
+        ctx.beginPath();
+        ctx.arc(muPt.x, muPt.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (!labeledRingKm[km]) return;
+        const labelX = muPt.x + radius;
+        const labelY = muPt.y;
+        if (labelX >= layout.x && labelX <= layout.x + layout.width
+            && labelY >= layout.y && labelY <= layout.y + layout.height) {
+          ctx.setLineDash([]);
+          ctx.fillText(`${km} km`, labelX + 4, labelY);
+          ctx.setLineDash([5, 5]);
+        }
+      });
+
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     function drawWeatherMauritiusMarker(layout) {
       if (!layout) return;
       const { muLon, muLat } = WEATHER_SYNOPTIC_BOUNDS;
@@ -4258,18 +4414,23 @@
 
     function drawCycloneRemarks() {
       if (!CYCLONE_MODE || quoteModeEnabled || currentFormat !== 'social') return;
-      const remarks = (mmsCycloneStorm && mmsCycloneStorm.remarks) ? String(mmsCycloneStorm.remarks).trim() : '';
+      const remarksInputEl = document.getElementById('cycloneRemarksInput');
+      const remarksSizeEl = document.getElementById('cycloneRemarksSize');
+      const remarksFromInput = remarksInputEl ? remarksInputEl.value.trim() : '';
+      const remarks = remarksFromInput
+        || ((mmsCycloneStorm && mmsCycloneStorm.remarks) ? String(mmsCycloneStorm.remarks).trim() : '');
       if (!remarks) return;
 
       const side = 50;
       const maxWidth = canvas.width - side * 2;
       const title = 'Mauritius Meteorological Services Remarks';
-      const titleSize = 20;
-      const titleGap = 12;
-      const fontSize = 24;
-      const lineHeight = 34;
+      const fontSizeRaw = remarksSizeEl ? parseInt(remarksSizeEl.value, 10) : 24;
+      const fontSize = Number.isFinite(fontSizeRaw) ? Math.max(14, Math.min(40, fontSizeRaw)) : 24;
+      const titleSize = Math.max(14, Math.round(fontSize * (20 / 24)));
+      const titleGap = Math.max(8, Math.round(fontSize * 0.5));
+      const lineHeight = Math.round(fontSize * (34 / 24));
       const bottomLogoClearance = 130;
-      const maxLines = 7;
+      const maxLines = fontSize >= 32 ? 5 : (fontSize >= 28 ? 6 : 7);
 
       ctx.save();
       ctx.shadowColor = 'transparent';
@@ -4982,6 +5143,10 @@
 
       // Weather / Cyclone: shared synoptic map as full-canvas background
       if (SYNOPTIC_MODE && !quoteModeEnabled) {
+        // Cyclone: lat/lon grid + Mauritius range rings under the chart
+        if (CYCLONE_MODE) {
+          drawWeatherMapReferenceLayers(getWeatherSynopticLayout());
+        }
         drawWeatherSynopticChart();
       }
       // Cyclone website: map crop only (no text blocs) — markers on the open middle band
@@ -6211,17 +6376,13 @@
           if (subtitleInput && !subtitleInput.value.trim()) {
             subtitleInput.value = 'Cyclone';
           }
-          setImageBackground('#FFFFFF');
-          setGradientBackground('#3B82F6');
-          const cycloneBg = new Image();
-          cycloneBg.onload = () => {
-            uploadedImage = cycloneBg;
-            drawCanvas();
-          };
-          cycloneBg.onerror = () => {
-            console.warn('Cyclone gradient background failed to load.');
-          };
-          cycloneBg.src = '{{ url_for("static", filename="assets/weather_gradient_bg.png") }}?v=1';
+          const tintEl = document.getElementById('cycloneTintColor');
+          const tint = (tintEl && tintEl.value) ? tintEl.value : '#2A7CBB';
+          const tintHex = document.getElementById('cycloneTintColorHex');
+          if (tintHex) tintHex.textContent = tint.toUpperCase();
+          uploadedImage = null;
+          setImageBackground(tint);
+          setGradientBackground(tint);
         }
         textAlign = 'left';
         gradientPosition = 'bottom';
