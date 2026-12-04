@@ -5,6 +5,8 @@ from app.models import UsageLog
 from app import db
 from app.budget_catalog import BUDGET_ROOT, load_budget_catalog, is_allowed_budget_media_path
 from app.weather import ensure_mms_synoptic_chart, fetch_weather_forecast
+from app.weather_cyclones import fetch_active_cyclones
+from app.mms_cyclone import fetch_mms_current_cyclone
 from datetime import datetime
 
 @bp.route('/')
@@ -127,6 +129,78 @@ def api_weather_synoptic():
         'synoptic_chart_source': synoptic.get('source_url'),
         'error': synoptic.get('error'),
     })
+
+
+@bp.route('/api/weather/cyclones')
+@login_required
+def api_weather_cyclones():
+    """Active tropical cyclones on the synoptic map (RAMMB/CIRA)."""
+    force = request.args.get('refresh') in ('1', 'true', 'yes')
+    result = fetch_active_cyclones(force=force)
+    status = 200 if result.get('success') or result.get('cyclones') else 502
+    return jsonify({
+        'success': bool(result.get('success')),
+        'cyclones': result.get('cyclones') or [],
+        'source': result.get('source'),
+        'source_url': result.get('source_url'),
+        'bounds': result.get('bounds'),
+        'fetched_at': result.get('fetched_at'),
+        'error': result.get('error'),
+        'stale': bool(result.get('stale')),
+    }), status
+
+
+@bp.route('/cyclone_creator')
+@login_required
+def cyclone_creator():
+    """Cyclone Tracker — synoptic map + MMS storm data + RAMMB positions."""
+    from app.models import TemplateConfig
+    config = TemplateConfig.query.filter_by(tool_name='image_creator').first()
+    config_dict = config.get_config() if config else {}
+
+    log_usage('cyclone_creator')
+
+    return render_template(
+        'tools/image_creator.html',
+        template_config=config_dict,
+        cyclone_mode=True,
+    )
+
+
+@bp.route('/api/cyclone')
+@login_required
+def api_cyclone():
+    """MMS current-storm data + RAMMB positions + shared synoptic chart."""
+    force = request.args.get('refresh') in ('1', 'true', 'yes')
+    mms = fetch_mms_current_cyclone(force=force)
+    positions = fetch_active_cyclones(force=force)
+    try:
+        synoptic = ensure_mms_synoptic_chart(force=force)
+    except Exception as exc:
+        synoptic = {'url': None, 'source_url': None, 'error': str(exc)}
+
+    ok = bool(mms.get('success') or positions.get('cyclones') or synoptic.get('url'))
+    return jsonify({
+        'success': ok,
+        'mms_active': bool(mms.get('active')),
+        'mms_storm': mms.get('storm'),
+        'mms_source_url': mms.get('source_url') or 'https://metservice.intnet.mu/current-cyclone.php',
+        'mms_error': mms.get('error'),
+        'cyclones': positions.get('cyclones') or [],
+        'positions_source': positions.get('source'),
+        'positions_error': positions.get('error'),
+        'synoptic_chart_url': synoptic.get('url'),
+        'synoptic_chart_source': synoptic.get('source_url'),
+        'synoptic_error': synoptic.get('error'),
+    }), (200 if ok else 502)
+
+
+# Backwards-compatible CEB URLs → Cyclone Tracker
+@bp.route('/ceb_creator')
+@login_required
+def ceb_creator_redirect():
+    return redirect(url_for('main.cyclone_creator'))
+
 
 @bp.route('/layout_creator')
 @login_required

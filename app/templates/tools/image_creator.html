@@ -458,6 +458,8 @@
           <h1 class="nav-title">
             {% if weather_mode %}
               Weather Maker
+            {% elif cyclone_mode %}
+              Cyclone Tracker
             {% elif budget_mode %}
               Budget 2026-2027
             {% elif force_turf_top_right %}
@@ -487,6 +489,12 @@
           <a href="{{ url_for('main.weather_creator') }}" class="nav-icon-button" title="Weather Maker">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
+            </svg>
+          </a>
+          <a href="{{ url_for('main.cyclone_creator') }}" class="nav-icon-button" title="Cyclone Tracker">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3c2.5 3 4 5.5 4 8a4 4 0 11-8 0c0-2.5 1.5-5 4-8z" />
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 14v7M9 18h6" />
             </svg>
           </a>
           <a href="{{ url_for('main.carousel_creator') }}" class="nav-icon-button" title="Carousel Creator">
@@ -565,6 +573,29 @@
             </button>
             <p id="weatherFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
             <div id="weatherDaysPreview" class="space-y-1 text-xs text-gray-600 hidden"></div>
+          </div>
+          {% endif %}
+
+          {% if cyclone_mode %}
+          <div id="cycloneFetchSection" class="mb-4 p-3 rounded-lg border border-gray-200 bg-gray-50">
+            <label class="block font-bold text-gray-600 mb-2 text-xs">Cyclone Tracker</label>
+            <button type="button" id="fetchCycloneButton" class="w-full px-4 py-2 rounded font-bold text-sm border border-gray-300 bg-white hover:bg-gray-100 transition-all duration-300 mb-2">
+              Fetch cyclone
+            </button>
+            <p id="cycloneFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
+            <div id="mmsCyclonePreview" class="space-y-1 text-xs text-gray-600 hidden"></div>
+            <div class="mt-3 pt-3 border-t border-gray-200">
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="text-xs font-bold text-gray-600">Cyclones (carte)</span>
+                <span class="relative inline-flex items-center">
+                  <input type="checkbox" id="cycloneLayerToggle" class="sr-only peer" checked>
+                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
+                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
+                </span>
+              </label>
+              <p id="cycloneLayerStatus" class="text-xs text-gray-500 mt-1.5 min-h-[1rem]"></p>
+              <div id="cycloneToggleList" class="mt-2 space-y-1.5 hidden"></div>
+            </div>
           </div>
           {% endif %}
 
@@ -1040,6 +1071,8 @@
     const FORCE_TURF_TOP_RIGHT = {{ 'true' if force_turf_top_right else 'false' }};
     const BUDGET_MODE = {{ 'true' if budget_mode else 'false' }};
     const WEATHER_MODE = {{ 'true' if weather_mode else 'false' }};
+    const CYCLONE_MODE = {{ 'true' if cyclone_mode else 'false' }};
+    const SYNOPTIC_MODE = WEATHER_MODE || CYCLONE_MODE;
     const BUDGET_OVERLAY_DEFAULT_OFFSET_Y = -400;
     const BUDGET_OVERLAY_BORDER_WIDTH = 10;
     const BUDGET_OVERLAY_DEFAULT_DIAMETER = 400;
@@ -2136,6 +2169,10 @@
     let weatherToday = null;
     let weatherSynopticImage = null;
     let weatherSynopticUrl = null;
+    let weatherCyclones = [];
+    let weatherCyclonesEnabled = true;
+    let weatherCycloneVisibility = {};
+    let mmsCycloneStorm = null;
 
     function loadWeatherSynopticImage(url) {
       return new Promise((resolve) => {
@@ -2166,21 +2203,72 @@
     }
 
     function getWeatherSynopticLayout() {
-      if (!WEATHER_MODE || quoteModeEnabled || currentFormat !== 'social') return null;
+      if (!SYNOPTIC_MODE || quoteModeEnabled) return null;
       if (!weatherSynopticImage || !weatherSynopticImage.complete || weatherSynopticImage.naturalWidth <= 0) {
         return null;
       }
-      // Draw 1:1 with source pixels — no stretch (image is authored at canvas aspect)
-      const width = weatherSynopticImage.naturalWidth;
-      const height = weatherSynopticImage.naturalHeight;
+      const srcW = weatherSynopticImage.naturalWidth;
+      const srcH = weatherSynopticImage.naturalHeight;
+
+      // Cyclone website: crop the middle band of the social map (between the dark text blocs)
+      if (CYCLONE_MODE && currentFormat === 'website') {
+        const cropH = Math.min(canvas.height, srcH);
+        const cropW = Math.min(canvas.width, srcW);
+        // Social dark blocs are 450px each on 1250 → keep the open map strip, centered
+        const socialBloc = 450;
+        const clearTop = socialBloc;
+        const clearBottom = srcH - socialBloc;
+        const clearMid = (clearTop + clearBottom) / 2;
+        let sy = Math.round(clearMid - cropH / 2);
+        sy = Math.max(0, Math.min(srcH - cropH, sy));
+        const sx = Math.round((srcW - cropW) / 2);
+        return {
+          width: cropW,
+          height: cropH,
+          x: Math.round((canvas.width - cropW) / 2),
+          y: Math.round((canvas.height - cropH) / 2),
+          gapAbove: 0,
+          opacity: 1,
+          crop: { sx, sy, sw: cropW, sh: cropH },
+          sourceWidth: srcW,
+          sourceHeight: srcH,
+        };
+      }
+
+      if (currentFormat !== 'social') return null;
+
+      // Social: draw 1:1 with source pixels — no stretch
       return {
-        width,
-        height,
-        x: Math.round((canvas.width - width) / 2),
-        y: Math.round((canvas.height - height) / 2),
+        width: srcW,
+        height: srcH,
+        x: Math.round((canvas.width - srcW) / 2),
+        y: Math.round((canvas.height - srcH) / 2),
         gapAbove: 0,
         opacity: 0.8,
+        sourceWidth: srcW,
+        sourceHeight: srcH,
       };
+    }
+
+    function isWeatherCycloneVisible(storm) {
+      const id = String((storm && (storm.id || storm.name)) || '');
+      if (!id) return false;
+      if (Object.prototype.hasOwnProperty.call(weatherCycloneVisibility, id)) {
+        return !!weatherCycloneVisibility[id];
+      }
+      return true;
+    }
+
+    function syncCycloneVisibilityFromList(list) {
+      const next = {};
+      (list || []).forEach((c) => {
+        const id = String(c.id || c.name || '');
+        if (!id) return;
+        next[id] = Object.prototype.hasOwnProperty.call(weatherCycloneVisibility, id)
+          ? !!weatherCycloneVisibility[id]
+          : true;
+      });
+      weatherCycloneVisibility = next;
     }
 
     // Weather Maker: fetch Mauritius forecast and post the brief line
@@ -2262,6 +2350,185 @@
       if (fetchWeatherButton) {
         fetchWeatherButton.addEventListener('click', fetchWeatherAndApply);
       }
+    }
+
+    // Cyclone Tracker: MMS data text + RAMMB positions on shared synoptic map
+    if (CYCLONE_MODE) {
+      const fetchCycloneButton = document.getElementById('fetchCycloneButton');
+      const cycloneFetchStatus = document.getElementById('cycloneFetchStatus');
+      const mmsCyclonePreview = document.getElementById('mmsCyclonePreview');
+      const cycloneLayerToggle = document.getElementById('cycloneLayerToggle');
+      const cycloneLayerStatus = document.getElementById('cycloneLayerStatus');
+      const cycloneToggleList = document.getElementById('cycloneToggleList');
+
+      if (cycloneLayerToggle) {
+        weatherCyclonesEnabled = !!cycloneLayerToggle.checked;
+        cycloneLayerToggle.addEventListener('change', () => {
+          weatherCyclonesEnabled = !!cycloneLayerToggle.checked;
+          weatherCyclones.forEach((c) => {
+            const id = String(c.id || c.name || '');
+            if (!id) return;
+            weatherCycloneVisibility[id] = weatherCyclonesEnabled;
+          });
+          renderCycloneToggleList();
+          updateCycloneLayerStatus();
+          drawCanvas();
+        });
+      }
+
+      function renderCycloneToggleList() {
+        if (!cycloneToggleList) return;
+        if (!weatherCyclones.length) {
+          cycloneToggleList.classList.add('hidden');
+          cycloneToggleList.innerHTML = '';
+          return;
+        }
+        cycloneToggleList.innerHTML = weatherCyclones.map((c, index) => {
+          const id = String(c.id || c.name || `storm-${index}`);
+          const checked = isWeatherCycloneVisible(c) ? 'checked' : '';
+          const kt = c.vmax_kt != null ? `${Math.round(c.vmax_kt)} kt` : '';
+          const kind = c.category_label || '';
+          const detail = [kt, kind].filter(Boolean).join(' · ');
+          const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_');
+          return `
+            <label class="flex items-center justify-between gap-3 cursor-pointer select-none rounded border border-gray-200 bg-white px-2.5 py-1.5">
+              <span class="min-w-0">
+                <span class="block text-xs font-bold text-gray-700 truncate">${c.name || id}</span>
+                ${detail ? `<span class="block text-[11px] text-gray-500 truncate">${detail}</span>` : ''}
+              </span>
+              <span class="relative inline-flex items-center shrink-0">
+                <input type="checkbox" class="sr-only peer cyclone-item-toggle" data-cyclone-id="${id}" id="cycloneToggle_${safeId}" ${checked}>
+                <span class="w-9 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
+                <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-4"></span>
+              </span>
+            </label>
+          `;
+        }).join('');
+        cycloneToggleList.classList.remove('hidden');
+        cycloneToggleList.querySelectorAll('.cyclone-item-toggle').forEach((input) => {
+          input.addEventListener('change', () => {
+            const id = input.getAttribute('data-cyclone-id');
+            if (!id) return;
+            weatherCycloneVisibility[id] = !!input.checked;
+            const anyOn = weatherCyclones.some((c) => isWeatherCycloneVisible(c));
+            weatherCyclonesEnabled = anyOn;
+            if (cycloneLayerToggle) cycloneLayerToggle.checked = anyOn;
+            updateCycloneLayerStatus();
+            drawCanvas();
+          });
+        });
+      }
+
+      function updateCycloneLayerStatus() {
+        if (!cycloneLayerStatus) return;
+        if (!weatherCyclones.length) {
+          cycloneLayerStatus.textContent = 'Aucun système actif sur la carte.';
+          return;
+        }
+        const visible = weatherCyclones.filter((c) => isWeatherCycloneVisible(c));
+        if (!weatherCyclonesEnabled || !visible.length) {
+          cycloneLayerStatus.textContent = `${weatherCyclones.length} système${weatherCyclones.length > 1 ? 's' : ''} — aucun affiché.`;
+          return;
+        }
+        cycloneLayerStatus.textContent = `${visible.length}/${weatherCyclones.length} affiché${visible.length > 1 ? 's' : ''} sur la carte.`;
+      }
+
+      function renderMmsCyclonePreview(storm) {
+        if (!mmsCyclonePreview) return;
+        if (!storm) {
+          mmsCyclonePreview.classList.add('hidden');
+          mmsCyclonePreview.innerHTML = '';
+          return;
+        }
+        const rows = [
+          ['Classe', storm.class_fr || storm.class_en || '—'],
+          ['Nom', storm.name || '—'],
+          ['Heure', storm.datetime || '—'],
+          ['Position', storm.position || '—'],
+          ['Pression', storm.pressure || '—'],
+          ['Mouvement', storm.movement || '—'],
+          ['Maurice', storm.distance_mauritius || '—'],
+          ['Rodrigues', storm.distance_rodrigues || '—'],
+        ];
+        mmsCyclonePreview.innerHTML = rows.map(([k, v]) => (
+          `<div class="flex justify-between gap-2"><span class="font-semibold text-gray-500">${k}</span><span class="text-right">${v}</span></div>`
+        )).join('');
+        if (storm.remarks) {
+          mmsCyclonePreview.innerHTML += `<p class="pt-1 text-[11px] text-gray-500 leading-snug">${storm.remarks}</p>`;
+        }
+        mmsCyclonePreview.classList.remove('hidden');
+      }
+
+      function applyMmsCycloneToPost(storm) {
+        subtitleAllCaps = false;
+        if (subtitleCaseToggle) {
+          subtitleCaseToggle.textContent = 'Tt';
+          subtitleCaseToggle.title = 'Subtitle: Normal case (click for All Caps)';
+          subtitleCaseToggle.classList.remove('active');
+        }
+        if (!storm) {
+          if (subtitleInput) subtitleInput.value = 'Cyclone';
+          if (titleInput) titleInput.value = 'Aucun système actif (MMS)';
+          if (excerptInput) excerptInput.value = '';
+          return;
+        }
+        if (subtitleInput) subtitleInput.value = storm.class_fr || storm.class_en || 'Cyclone';
+        if (titleInput) titleInput.value = storm.name || 'Système tropical';
+        if (excerptInput) excerptInput.value = storm.datetime || '';
+      }
+
+      async function fetchCycloneAndApply() {
+        if (!fetchCycloneButton) return;
+        fetchCycloneButton.disabled = true;
+        if (cycloneFetchStatus) cycloneFetchStatus.textContent = 'Fetching MMS + positions…';
+        try {
+          const response = await fetch('/api/cyclone?refresh=1', { credentials: 'same-origin' });
+          const data = await response.json();
+          if (!response.ok || !data.success) {
+            throw new Error(data.error || data.mms_error || 'Cyclone fetch failed');
+          }
+          mmsCycloneStorm = data.mms_storm && typeof data.mms_storm === 'object' ? data.mms_storm : null;
+          weatherCyclones = Array.isArray(data.cyclones) ? data.cyclones : [];
+          syncCycloneVisibilityFromList(weatherCyclones);
+          if (cycloneLayerToggle) {
+            weatherCyclonesEnabled = !!cycloneLayerToggle.checked;
+            if (!weatherCyclonesEnabled) {
+              weatherCyclones.forEach((c) => {
+                const id = String(c.id || c.name || '');
+                if (id) weatherCycloneVisibility[id] = false;
+              });
+            }
+          }
+          applyMmsCycloneToPost(mmsCycloneStorm);
+          renderMmsCyclonePreview(mmsCycloneStorm);
+          renderCycloneToggleList();
+          updateCycloneLayerStatus();
+          await loadWeatherSynopticImage(data.synoptic_chart_url || null);
+          if (cycloneFetchStatus) {
+            const bits = [];
+            if (mmsCycloneStorm && mmsCycloneStorm.name) {
+              bits.push(`MMS: ${mmsCycloneStorm.name}`);
+            } else {
+              bits.push(data.mms_error || 'MMS: aucun système');
+            }
+            bits.push(`${weatherCyclones.length} position(s)`);
+            if (weatherSynopticImage) bits.push('synoptic OK');
+            cycloneFetchStatus.textContent = bits.join(' · ');
+          }
+          drawCanvas();
+        } catch (err) {
+          console.error(err);
+          if (cycloneFetchStatus) cycloneFetchStatus.textContent = err.message || 'Cyclone fetch failed';
+        } finally {
+          fetchCycloneButton.disabled = false;
+        }
+      }
+
+      if (fetchCycloneButton) {
+        fetchCycloneButton.addEventListener('click', fetchCycloneAndApply);
+      }
+      renderCycloneToggleList();
+      updateCycloneLayerStatus();
     }
 
     turfLogoToggle.addEventListener('change', drawCanvas);
@@ -3230,8 +3497,8 @@
       });
     }
 
-    // Weather Maker: Tailwind blue text gradient. Others: black gradient.
-    if (WEATHER_MODE) {
+    // Weather / Cyclone: Tailwind blue text gradient. Others: black gradient.
+    if (SYNOPTIC_MODE) {
       setGradientBackground('#3B82F6');
       gradientPosition = 'bottom';
       updateAlignGradientButtons();
@@ -3717,15 +3984,26 @@
 
     function weatherLonLatToCanvasXY(lon, lat, layout) {
       const { lonW, lonE, latN, latS } = WEATHER_SYNOPTIC_BOUNDS;
-      const x = layout.x + ((lon - lonW) / (lonE - lonW)) * layout.width;
-      const y = layout.y + ((latN - lat) / (latN - latS)) * layout.height;
-      return { x, y };
+      const fullW = layout.sourceWidth || layout.width;
+      const fullH = layout.sourceHeight || layout.height;
+      const xFull = ((lon - lonW) / (lonE - lonW)) * fullW;
+      const yFull = ((latN - lat) / (latN - latS)) * fullH;
+      const sx = layout.crop ? layout.crop.sx : 0;
+      const sy = layout.crop ? layout.crop.sy : 0;
+      return {
+        x: layout.x + (xFull - sx),
+        y: layout.y + (yFull - sy),
+      };
     }
 
     function drawWeatherMauritiusMarker(layout) {
       if (!layout) return;
       const { muLon, muLat } = WEATHER_SYNOPTIC_BOUNDS;
       const { x, y } = weatherLonLatToCanvasXY(muLon, muLat, layout);
+      if (x < layout.x - 8 || x > layout.x + layout.width + 8
+          || y < layout.y - 8 || y > layout.y + layout.height + 8) {
+        return;
+      }
       ctx.save();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
@@ -3749,6 +4027,132 @@
       ctx.restore();
     }
 
+    function weatherCycloneColor(category) {
+      switch (category) {
+        case 'depression': return '#FDE68A';
+        case 'storm': return '#FDBA74';
+        case 'cyclone': return '#FB7185';
+        case 'intense': return '#F43F5E';
+        case 'very_intense': return '#BE123C';
+        default: return '#FCA5A5';
+      }
+    }
+
+    function drawWeatherCycloneSymbol(x, y, radius, color) {
+      // Classic tropical-cyclone “comma” symbol
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.lineWidth = Math.max(1.5, radius * 0.28);
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-radius * 0.22, -radius * 0.08, radius * 0.72, -0.35 * Math.PI, 0.55 * Math.PI, false);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(radius * 0.22, radius * 0.08, radius * 0.72, 0.65 * Math.PI, 1.55 * Math.PI, false);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(1.5, radius * 0.18), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawWeatherCycloneLayer(layout) {
+      if (!CYCLONE_MODE || !layout || !weatherCyclonesEnabled || !weatherCyclones.length) return;
+      const { lonW, lonE, latN, latS } = WEATHER_SYNOPTIC_BOUNDS;
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+
+      weatherCyclones.forEach((storm) => {
+        const stormId = String(storm.id || storm.name || '');
+        if (stormId && Object.prototype.hasOwnProperty.call(weatherCycloneVisibility, stormId)
+            && !weatherCycloneVisibility[stormId]) {
+          return;
+        }
+        const lat = Number(storm.lat);
+        const lon = Number(storm.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        if (lon < lonW || lon > lonE || lat > latN || lat < latS) return;
+
+        const { x, y } = weatherLonLatToCanvasXY(lon, lat, layout);
+        if (x < layout.x - 24 || x > layout.x + layout.width + 24
+            || y < layout.y - 24 || y > layout.y + layout.height + 24) {
+          return;
+        }
+
+        const color = weatherCycloneColor(storm.category);
+        const track = Array.isArray(storm.track) ? storm.track : [];
+        if (track.length > 1) {
+          ctx.beginPath();
+          let started = false;
+          track.forEach((pt) => {
+            const plat = Number(pt.lat);
+            const plon = Number(pt.lon);
+            if (!Number.isFinite(plat) || !Number.isFinite(plon)) return;
+            if (plon < lonW || plon > lonE || plat > latN || plat < latS) return;
+            const p = weatherLonLatToCanvasXY(plon, plat, layout);
+            if (p.x < layout.x - 40 || p.x > layout.x + layout.width + 40
+                || p.y < layout.y - 40 || p.y > layout.y + layout.height + 40) {
+              return;
+            }
+            if (!started) {
+              ctx.moveTo(p.x, p.y);
+              started = true;
+            } else {
+              ctx.lineTo(p.x, p.y);
+            }
+          });
+          if (started) {
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
+
+        const vmax = storm.vmax_kt != null ? Number(storm.vmax_kt) : null;
+        const radius = vmax != null && vmax >= 64 ? 11 : (vmax != null && vmax >= 34 ? 9 : 7);
+        // Halo for readability on dark panels / blue ocean
+        ctx.beginPath();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        ctx.arc(x, y, radius + 3, 0, Math.PI * 2);
+        ctx.fill();
+        drawWeatherCycloneSymbol(x, y, radius, color);
+
+        const name = String(storm.name || storm.id || 'CYCLONE').toUpperCase();
+        const ktLabel = vmax != null && Number.isFinite(vmax) ? `${Math.round(vmax)} kt` : '';
+        const line1 = name;
+        const line2 = ktLabel || (storm.category_label || '');
+        ctx.font = '700 16px Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.lineWidth = 3;
+        const labelX = x + radius + 8;
+        const labelY = y - 14;
+        ctx.strokeText(line1, labelX, labelY);
+        ctx.fillText(line1, labelX, labelY);
+        if (line2) {
+          ctx.font = '600 13px Arial, Helvetica, sans-serif';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.strokeText(line2, labelX, labelY + 18);
+          ctx.fillText(line2, labelX, labelY + 18);
+        }
+      });
+
+      ctx.restore();
+    }
+
     function drawWeatherSynopticChart() {
       const layout = getWeatherSynopticLayout();
       if (!layout) return;
@@ -3758,9 +4162,138 @@
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 0;
       ctx.globalAlpha = layout.opacity != null ? layout.opacity : 0.8;
-      ctx.drawImage(weatherSynopticImage, layout.x, layout.y, layout.width, layout.height);
+      if (layout.crop) {
+        const { sx, sy, sw, sh } = layout.crop;
+        ctx.drawImage(
+          weatherSynopticImage,
+          sx, sy, sw, sh,
+          layout.x, layout.y, layout.width, layout.height
+        );
+      } else {
+        ctx.drawImage(weatherSynopticImage, layout.x, layout.y, layout.width, layout.height);
+      }
       ctx.restore();
-      // Marker drawn later (after dark panels) so it stays bright
+      // Marker drawn later (after dark panels / on website crop) so it stays bright
+    }
+
+    function getCycloneKpiChips() {
+      const storm = mmsCycloneStorm;
+      if (!storm) return [];
+      return [
+        storm.position ? { label: 'Position', value: storm.position } : null,
+        storm.pressure ? { label: 'Pression', value: storm.pressure } : null,
+        storm.movement ? { label: 'Mouvement', value: storm.movement } : null,
+        storm.distance_mauritius ? { label: 'Distance de Maurice', value: storm.distance_mauritius } : null,
+        storm.distance_rodrigues ? { label: 'Distance de Rodrigues', value: storm.distance_rodrigues } : null,
+      ].filter(Boolean);
+    }
+
+    function drawCycloneKpiChips(startY) {
+      if (!CYCLONE_MODE || quoteModeEnabled || currentFormat !== 'social') return startY;
+      const chips = getCycloneKpiChips();
+      if (!chips.length) return startY;
+
+      const side = 50;
+      const chipH = 54;
+      const gap = 10;
+      const y = startY;
+      const usable = canvas.width - side * 2;
+      const chipW = (usable - gap * (chips.length - 1)) / chips.length;
+
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+
+      chips.forEach((chip, i) => {
+        const x = side + i * (chipW + gap);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        fillRoundRect(x, y, chipW, chipH, 14);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        let labelSize = 13;
+        ctx.font = `500 ${labelSize}px "Inter", sans-serif`;
+        const labelText = String(chip.label || '');
+        while (labelSize > 10 && ctx.measureText(labelText).width > chipW - 10) {
+          labelSize -= 1;
+          ctx.font = `500 ${labelSize}px "Inter", sans-serif`;
+        }
+        ctx.fillText(labelText, x + chipW / 2, y + 16);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '600 20px "Inter", sans-serif';
+        let value = String(chip.value || '—');
+        while (value.length > 4 && ctx.measureText(value).width > chipW - 16) {
+          value = value.slice(0, -1);
+        }
+        if (value !== String(chip.value || '—')) value = `${value.trim()}…`;
+        ctx.fillText(value, x + chipW / 2, y + 36);
+      });
+      ctx.restore();
+      return y + chipH;
+    }
+
+    function drawCycloneRemarks() {
+      if (!CYCLONE_MODE || quoteModeEnabled || currentFormat !== 'social') return;
+      const remarks = (mmsCycloneStorm && mmsCycloneStorm.remarks) ? String(mmsCycloneStorm.remarks).trim() : '';
+      if (!remarks) return;
+
+      const side = 50;
+      const maxWidth = canvas.width - side * 2;
+      const title = 'Mauritius Meteorological Services Remarks';
+      const titleSize = 20;
+      const titleGap = 12;
+      const fontSize = 24;
+      const lineHeight = 34;
+      const bottomLogoClearance = 130;
+      const maxLines = 7;
+
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+
+      ctx.font = `500 ${fontSize}px "Inter", sans-serif`;
+      const words = remarks.split(/\s+/);
+      const lines = [];
+      let line = '';
+      words.forEach((word) => {
+        const test = line ? `${line} ${word}` : word;
+        if (ctx.measureText(test).width > maxWidth && line) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = test;
+        }
+      });
+      if (line) lines.push(line);
+      const drawn = lines.slice(0, maxLines);
+      if (lines.length > maxLines) {
+        let last = drawn[drawn.length - 1] || '';
+        while (last.length > 4 && ctx.measureText(`${last}…`).width > maxWidth) {
+          last = last.slice(0, -1);
+        }
+        drawn[drawn.length - 1] = `${last.trim()}…`;
+      }
+
+      const titleBlockH = titleSize + titleGap;
+      const blockH = titleBlockH + drawn.length * lineHeight;
+      const y0 = canvas.height - bottomLogoClearance - blockH;
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.font = `600 ${titleSize}px "Inter", sans-serif`;
+      ctx.fillText(title, side, y0);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.font = `500 ${fontSize}px "Inter", sans-serif`;
+      drawn.forEach((text, i) => {
+        ctx.fillText(text, side, y0 + titleBlockH + i * lineHeight);
+      });
+      ctx.restore();
     }
 
     function drawWeatherTodayHero(startY) {
@@ -4414,19 +4947,26 @@
 
       } else if (!quoteModeEnabled) {
         const isBudgetPost = BUDGET_MODE && currentFormat === 'social';
-        // No image: grey placeholder unless budget default background is active
-        if (!imageBgEnabled && !isBudgetPost) {
+        const allowMapOnlyPost = SYNOPTIC_MODE;
+        // No image: grey placeholder unless budget/weather/cyclone map post
+        if (!imageBgEnabled && !isBudgetPost && !allowMapOnlyPost) {
           ctx.fillStyle = '#4a5568';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
-        if (!isBudgetPost) {
+        if (!isBudgetPost && !allowMapOnlyPost) {
           return;
         }
       }
 
-      // Weather Maker: synoptic map as full-canvas background (80% opacity), under text/data
-      if (WEATHER_MODE && !quoteModeEnabled) {
+      // Weather / Cyclone: shared synoptic map as full-canvas background
+      if (SYNOPTIC_MODE && !quoteModeEnabled) {
         drawWeatherSynopticChart();
+      }
+      // Cyclone website: map crop only (no text blocs) — markers on the open middle band
+      if (CYCLONE_MODE && currentFormat === 'website' && !quoteModeEnabled) {
+        const websiteMapLayout = getWeatherSynopticLayout();
+        drawWeatherMauritiusMarker(websiteMapLayout);
+        drawWeatherCycloneLayer(websiteMapLayout);
       }
 
       // Budget Post: top black gradient behind date stamp & logos
@@ -4439,10 +4979,10 @@
       // Apply French typography rules to title, excerpt, and subtitle
       const titleRaw = applyFrenchTypographyRules(titleInput.value.trim());
       const excerptRaw = applyFrenchTypographyRules(excerptInput.value.trim());
-      // In quote mode, Post-Quote, or Weather: subtitle keeps typed case; otherwise use case toggle
-      let subtitleText = (quoteModeEnabled || usePostQuoteStyle || WEATHER_MODE)
-        ? subtitleInput.value.trim()
-        : (subtitleAllCaps ? subtitleInput.value.trim().toUpperCase() : subtitleInput.value.trim());
+      // In quote mode, Post-Quote, Weather, or Cyclone: subtitle keeps typed case; otherwise use case toggle
+      let subtitleText = (quoteModeEnabled || usePostQuoteStyle || WEATHER_MODE || CYCLONE_MODE)
+          ? subtitleInput.value.trim()
+          : (subtitleAllCaps ? subtitleInput.value.trim().toUpperCase() : subtitleInput.value.trim());
       // Match "Température" label casing
       if (WEATHER_MODE && !quoteModeEnabled && /^pr[eé]vision$/i.test(subtitleText)) {
         subtitleText = 'Prévision';
@@ -4456,9 +4996,10 @@
       // titleSize is now set dynamically at the top of the function
       let subtitleSizeAdj = parseInt(subtitleSizeInput.value);
       if (usePostQuoteStyle) subtitleSizeAdj = 50;
-      // Match "Température" label: 24px Inter Medium
-      if (WEATHER_MODE && !quoteModeEnabled) {
-        subtitleSizeAdj = 24;
+      // Weather / Cyclone: Inter Medium subtitle
+      if ((WEATHER_MODE || CYCLONE_MODE) && !quoteModeEnabled) {
+        if (WEATHER_MODE) subtitleSizeAdj = 24; // Weather keeps fixed "Prévision" label size
+        if (CYCLONE_MODE) subtitleSizeAdj = parseInt(subtitleSizeInput.value, 10) || 36;
         subtitleWeight = '500';
         subtitleFontFamily = '"Inter"';
         subtitleFontStyle = 'normal';
@@ -4466,6 +5007,7 @@
       // subtitleBgEnabled and subtitleBgColor are now managed by swatch selection
       let subtitleTextColor = subtitleColorPicker.value;
       if (usePostQuoteStyle) subtitleTextColor = '#000000';
+      if (CYCLONE_MODE && !quoteModeEnabled) subtitleTextColor = '#FFFFFF';
 
       // Adjusted padding for subtitle background
       const paddingLeft = 20; // Increased left padding
@@ -4477,7 +5019,7 @@
       const subtitleToTitleGap = 12 + (titleBgEnabled && !subtitleBgEnabled ? 8 : 0);
       const titleToExcerptGap = (BUDGET_MODE && currentFormat === 'social' && !quoteModeEnabled) ? 25 : 15;
       const isBudgetPost = BUDGET_MODE && currentFormat === 'social' && !quoteModeEnabled;
-      const textBlockBottomPadding = isBudgetPost ? 20 : (WEATHER_MODE && !quoteModeEnabled ? 8 : 50);
+      const textBlockBottomPadding = isBudgetPost ? 20 : ((WEATHER_MODE || CYCLONE_MODE) && !quoteModeEnabled ? 8 : 50);
       const weatherTodayHeroHeight = getWeatherTodayHeroHeight();
       const weatherTodayHeroGap = weatherTodayHeroHeight ? 70 : 0;
 
@@ -4534,8 +5076,8 @@
       }
 
       // Allow up to 8 lines for the title; floor is input min (weather uses a lower min for MMS text)
-      const titleSizeFloor = Math.max(18, parseInt(titleSizeInput.min, 10) || (WEATHER_MODE ? 18 : 36));
-      const titleLineCap = WEATHER_MODE && !quoteModeEnabled ? 6 : 8;
+      const titleSizeFloor = Math.max(18, parseInt(titleSizeInput.min, 10) || (SYNOPTIC_MODE ? 18 : 36));
+      const titleLineCap = SYNOPTIC_MODE && !quoteModeEnabled ? 6 : 8;
       while (wrapTitleLines() > titleLineCap && titleSize > titleSizeFloor) {
         titleSize -= 2;
         if (titleSize < titleSizeFloor) {
@@ -4543,7 +5085,7 @@
             break;
         }
       }
-      if (WEATHER_MODE && !quoteModeEnabled && titleLines.length > titleLineCap) {
+      if (SYNOPTIC_MODE && !quoteModeEnabled && titleLines.length > titleLineCap) {
         titleLines = titleLines.slice(0, titleLineCap);
         const last = titleLines[titleLineCap - 1] || '';
         if (last && !last.endsWith('…')) titleLines[titleLineCap - 1] = last.replace(/\s+\S*$/, '') + '…';
@@ -4651,7 +5193,7 @@
         logoBottomPadding = 50;
         logoClearance = isBudgetPost ? 30 : 50;
         bottomPadding = logoHeight + logoBottomPadding + logoClearance;
-        if (WEATHER_MODE && !quoteModeEnabled) {
+        if (SYNOPTIC_MODE && !quoteModeEnabled) {
           // Bottom of MÉTÉO text block sits close above the bottom logo
           const weatherLogoH = 60;
           const weatherLogoPad = 50;
@@ -4661,9 +5203,9 @@
       }
       // Bottom: text block must end at least 5px above the bottom logo zone
       // Weather: bottomPadding already includes the exact 50px gap above the logo
-      const weatherBottomClearance = (WEATHER_MODE && !quoteModeEnabled) ? 0 : bottomClearancePx;
+      const weatherBottomClearance = (SYNOPTIC_MODE && !quoteModeEnabled) ? 0 : bottomClearancePx;
       let maxY = canvas.height - bottomPadding - weatherBottomClearance - textBlockHeight;
-      if (WEATHER_MODE && !quoteModeEnabled && maxY < effectiveMinY) {
+      if (SYNOPTIC_MODE && !quoteModeEnabled && maxY < effectiveMinY) {
         // Content taller than available space: pin to top clearance and keep above widgets
         maxY = effectiveMinY;
       }
@@ -4684,6 +5226,9 @@
         posY = 745;
       } else if (typographyStyleSelect && typographyStyleSelect.value === 'Nom_Bio_Titre') {
         posY = 783;
+      } else if (CYCLONE_MODE && !quoteModeEnabled) {
+        // Cyclone Tracker: title/text up top; MMS remarks stay at bottom
+        posY = Math.max(40, effectiveMinY - 50);
       } else if (WEATHER_MODE && !quoteModeEnabled) {
         // Lock MÉTÉO block to the 50px-above-logo rule (bottom-aligned)
         posY = Math.max(effectiveMinY, maxY);
@@ -4788,10 +5333,10 @@
           }
         }
 
-        // Weather Maker: full-width transparent dark blocs (450px top + 450px bottom)
-        if (WEATHER_MODE && currentFormat === 'social' && !quoteModeEnabled) {
-          const hasWeatherText = subtitleLines.length > 0 || titleLines.length > 0 || excerptLines.length > 0;
-          if (hasWeatherText) {
+        // Weather / Cyclone: full-width transparent dark blocs (450px top + 450px bottom)
+        if (SYNOPTIC_MODE && currentFormat === 'social' && !quoteModeEnabled) {
+          const hasSynopticText = subtitleLines.length > 0 || titleLines.length > 0 || excerptLines.length > 0 || (CYCLONE_MODE && mmsCycloneStorm);
+          if (hasSynopticText) {
             const weatherBlocHeight = Math.min(450, canvas.height);
             ctx.save();
             ctx.globalCompositeOperation = 'source-over';
@@ -4800,14 +5345,16 @@
             ctx.fillRect(0, canvas.height - weatherBlocHeight, canvas.width, weatherBlocHeight);
             ctx.restore();
           }
-          // Bright Mauritius marker above map + dark panels
-          drawWeatherMauritiusMarker(getWeatherSynopticLayout());
+          // Bright Mauritius marker + cyclone layer above map + dark panels
+          const weatherMapLayout = getWeatherSynopticLayout();
+          drawWeatherMauritiusMarker(weatherMapLayout);
+          drawWeatherCycloneLayer(weatherMapLayout);
         }
 
         ctx.textAlign = align;
         ctx.textBaseline = 'top';
         const useNomBioTitreStyle = typographyStyleSelect && typographyStyleSelect.value === 'Nom_Bio_Titre';
-        const noTextShadow = usePostQuoteStyle || useNomBioTitreStyle || WEATHER_MODE;
+        const noTextShadow = usePostQuoteStyle || useNomBioTitreStyle || SYNOPTIC_MODE;
         ctx.shadowColor = noTextShadow ? 'transparent' : 'rgba(0,0,0,0.4)';
         ctx.shadowBlur = noTextShadow ? 0 : 4;
         ctx.shadowOffsetX = noTextShadow ? 0 : 2;
@@ -4816,6 +5363,23 @@
         let currentTextY = posY;
         if (weatherTodayHeroHeight) {
           currentTextY = drawWeatherTodayHero(currentTextY);
+        }
+
+        // Cyclone Tracker: MÉTÉO header above storm class (same style as Weather Maker)
+        if (CYCLONE_MODE && !quoteModeEnabled && (subtitleLines.length || titleLines.length || excerptLines.length || mmsCycloneStorm)) {
+          const meteoSize = 44;
+          ctx.save();
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `700 ${meteoSize}px "Inter", sans-serif`;
+          ctx.textAlign = align;
+          ctx.textBaseline = 'top';
+          ctx.fillText('MÉTÉO', posX, currentTextY);
+          ctx.restore();
+          currentTextY += meteoSize + 10;
         }
 
         if (subtitleLines.length > 0) {
@@ -4931,7 +5495,11 @@
         }
 
         const titleTextX = (align === 'left' && titleBgEnabled) ? posX + paddingLeft : (align === 'right' && titleBgEnabled) ? posX - paddingLeft : posX;
-        const titleTextColor = usePostQuoteStyle ? '#9e1f63' : (titleColorPicker ? titleColorPicker.value : ((titleBgEnabled && titleBgColor === '#FFFFFF') ? '#000000' : 'white'));
+        const titleTextColor = usePostQuoteStyle
+          ? '#9e1f63'
+          : (CYCLONE_MODE && !quoteModeEnabled)
+            ? '#ffea00'
+            : (titleColorPicker ? titleColorPicker.value : ((titleBgEnabled && titleBgColor === '#FFFFFF') ? '#000000' : 'white'));
         ctx.fillStyle = titleTextColor;
 
         // Get kerning value
@@ -4989,6 +5557,11 @@
           currentTextY += excerptLines.length * excerptLineHeight;
         }
 
+        // Cyclone Tracker: KPI chips sit under the date line
+        if (CYCLONE_MODE && !quoteModeEnabled && mmsCycloneStorm) {
+          currentTextY = drawCycloneKpiChips(currentTextY + 18);
+        }
+
         ctx.shadowColor = 'transparent';
         ctx.shadowBlur = 0;
         ctx.shadowOffsetX = 0;
@@ -5032,7 +5605,7 @@
           mlinfoLogoX = (canvas.width - mlinfoLogoWidth) / 2; // Center horizontally
           mlinfoLogoY = canvas.height - mlinfoLogoHeight - 50; // 50px padding from bottom
         }
-        const postBottomLogoShadow = currentFormat === 'social' && !quoteModeEnabled && !WEATHER_MODE;
+        const postBottomLogoShadow = currentFormat === 'social' && !quoteModeEnabled && !SYNOPTIC_MODE;
         if (postBottomLogoShadow) {
           ctx.save();
           ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
@@ -5046,6 +5619,7 @@
 
       // Weather Maker: tide / sun / pressure details above bottom logo
       drawWeatherDetails();
+      drawCycloneRemarks();
 
       // Budget Post: overlay circle at top of black text panel (drawn before header logos)
       if (BUDGET_MODE && currentFormat === 'social' && !quoteModeEnabled && overlayImage) {
@@ -5571,11 +6145,11 @@
         titleInput.value = ""; // Empty title field
 
         // Set default values
-        titleSizeInput.value = WEATHER_MODE ? "34" : "70";
-        subtitleSizeInput.value = WEATHER_MODE ? "24" : "40";
+        titleSizeInput.value = WEATHER_MODE ? "34" : (CYCLONE_MODE ? "68" : "70");
+        subtitleSizeInput.value = WEATHER_MODE ? "24" : (CYCLONE_MODE ? "36" : "40");
         titleWeightSelect.value = "600";
-        kerningSlider.value = WEATHER_MODE ? "0" : "-2";
-        kerningValue.textContent = WEATHER_MODE ? "0" : "-2";
+        kerningSlider.value = SYNOPTIC_MODE ? "0" : "-2";
+        kerningValue.textContent = SYNOPTIC_MODE ? "0" : "-2";
         if (BUDGET_MODE) {
           if (fontStyleSelect) fontStyleSelect.value = 'Hanken Grotesk';
           if (titleWeightSelect) titleWeightSelect.value = '800';
@@ -5594,6 +6168,38 @@
           if (subtitleInput && !subtitleInput.value.trim()) {
             subtitleInput.value = 'Prévision';
           }
+        }
+        if (CYCLONE_MODE) {
+          if (fontStyleSelect) fontStyleSelect.value = 'Inter';
+          if (titleWeightSelect) titleWeightSelect.value = '700';
+          titleSizeInput.setAttribute("min", "18");
+          subtitleSizeInput.setAttribute("min", "16");
+          titleSizeInput.value = '68';
+          subtitleSizeInput.value = '36';
+          if (titleColorPicker) titleColorPicker.value = '#ffea00';
+          if (titleColorPresets) titleColorPresets.value = '#ffea00';
+          if (subtitleColorPicker) subtitleColorPicker.value = '#FFFFFF';
+          if (subtitleColorPresets) subtitleColorPresets.value = '#FFFFFF';
+          subtitleAllCaps = false;
+          if (subtitleCaseToggle) {
+            subtitleCaseToggle.textContent = 'Tt';
+            subtitleCaseToggle.title = 'Subtitle: Normal case (click for All Caps)';
+            subtitleCaseToggle.classList.remove('active');
+          }
+          if (subtitleInput && !subtitleInput.value.trim()) {
+            subtitleInput.value = 'Cyclone';
+          }
+          setImageBackground('#FFFFFF');
+          setGradientBackground('#3B82F6');
+          const cycloneBg = new Image();
+          cycloneBg.onload = () => {
+            uploadedImage = cycloneBg;
+            drawCanvas();
+          };
+          cycloneBg.onerror = () => {
+            console.warn('Cyclone gradient background failed to load.');
+          };
+          cycloneBg.src = '{{ url_for("static", filename="assets/weather_gradient_bg.png") }}?v=1';
         }
         textAlign = 'left';
         gradientPosition = 'bottom';
