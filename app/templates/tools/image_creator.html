@@ -601,6 +601,37 @@
             </button>
             <p id="cycloneFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
 
+            <div id="cycloneMapPositionControls" class="mt-3 pt-3 border-t border-gray-200">
+              <label class="block font-bold text-gray-600 mb-2 text-xs">Map pan / zoom</label>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+                <div>
+                  <label for="cycloneMapOffsetX" class="block font-bold text-gray-600 mb-1 text-xs text-center">
+                    ← →
+                  </label>
+                  <input type="range" id="cycloneMapOffsetX" min="-500" max="500" value="0" class="w-full h-2 bg-gray-200 rounded appearance-none cursor-pointer">
+                </div>
+                <div>
+                  <label for="cycloneMapOffsetY" class="block font-bold text-gray-600 mb-1 text-xs text-center">
+                    ↑ ↓
+                  </label>
+                  <input type="range" id="cycloneMapOffsetY" min="-500" max="500" value="0" class="w-full h-2 bg-gray-200 rounded appearance-none cursor-pointer">
+                </div>
+                <div>
+                  <label for="cycloneMapZoom" class="block font-bold text-gray-600 mb-1 text-xs text-center">
+                    - 🔍 +
+                  </label>
+                  <input type="range" id="cycloneMapZoom" min="50" max="300" value="100" class="w-full h-2 bg-gray-200 rounded appearance-none cursor-pointer">
+                </div>
+                <div class="flex items-end">
+                  <button type="button" id="resetCycloneMapControls" class="w-full h-8 flex items-center justify-center bg-gray-200 hover:bg-gray-300 rounded transition-all duration-300 cursor-pointer" title="Reset map pan/zoom">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div id="cycloneKpiEditSection" class="mt-3 pt-3 border-t border-gray-200 space-y-2">
               <label class="block font-bold text-gray-600 text-xs">KPI (carte)</label>
               <div>
@@ -2234,6 +2265,9 @@
     let weatherCyclonesEnabled = true;
     let weatherCycloneVisibility = {};
     let mmsCycloneStorm = null;
+    let cycloneMapOffsetX = 0;
+    let cycloneMapOffsetY = 0;
+    let cycloneMapZoom = 100;
 
     function loadWeatherSynopticImage(url) {
       return new Promise((resolve) => {
@@ -2263,6 +2297,24 @@
       });
     }
 
+    function applyCycloneMapTransform(layout) {
+      if (!CYCLONE_MODE || !layout) return layout;
+      const zoom = Math.max(0.01, (Number(cycloneMapZoom) || 100) / 100);
+      const ox = Number(cycloneMapOffsetX) || 0;
+      const oy = Number(cycloneMapOffsetY) || 0;
+      const newW = layout.width * zoom;
+      const newH = layout.height * zoom;
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+      return {
+        ...layout,
+        width: newW,
+        height: newH,
+        x: Math.round(cx - newW / 2 + ox),
+        y: Math.round(cy - newH / 2 + oy),
+      };
+    }
+
     function getWeatherSynopticLayout() {
       if (!SYNOPTIC_MODE || quoteModeEnabled) return null;
       if (!weatherSynopticImage || !weatherSynopticImage.complete || weatherSynopticImage.naturalWidth <= 0) {
@@ -2283,7 +2335,7 @@
         let sy = Math.round(clearMid - cropH / 2);
         sy = Math.max(0, Math.min(srcH - cropH, sy));
         const sx = Math.round((srcW - cropW) / 2);
-        return {
+        return applyCycloneMapTransform({
           width: cropW,
           height: cropH,
           x: Math.round((canvas.width - cropW) / 2),
@@ -2293,13 +2345,13 @@
           crop: { sx, sy, sw: cropW, sh: cropH },
           sourceWidth: srcW,
           sourceHeight: srcH,
-        };
+        });
       }
 
       if (currentFormat !== 'social') return null;
 
-      // Social: draw 1:1 with source pixels — no stretch
-      return {
+      // Social: draw 1:1 with source pixels — no stretch (cyclone may pan/zoom on top)
+      return applyCycloneMapTransform({
         width: srcW,
         height: srcH,
         x: Math.round((canvas.width - srcW) / 2),
@@ -2308,7 +2360,7 @@
         opacity: 0.8,
         sourceWidth: srcW,
         sourceHeight: srcH,
-      };
+      });
     }
 
     function isWeatherCycloneVisible(storm) {
@@ -2601,6 +2653,45 @@
         const onTint = () => applyCycloneCanvasTint(cycloneTintColor.value);
         cycloneTintColor.addEventListener('input', onTint);
         cycloneTintColor.addEventListener('change', onTint);
+      }
+
+      const cycloneMapOffsetXInput = document.getElementById('cycloneMapOffsetX');
+      const cycloneMapOffsetYInput = document.getElementById('cycloneMapOffsetY');
+      const cycloneMapZoomInput = document.getElementById('cycloneMapZoom');
+      const resetCycloneMapControls = document.getElementById('resetCycloneMapControls');
+
+      function syncCycloneMapControlsFromState() {
+        if (cycloneMapOffsetXInput) cycloneMapOffsetXInput.value = String(cycloneMapOffsetX);
+        if (cycloneMapOffsetYInput) cycloneMapOffsetYInput.value = String(cycloneMapOffsetY);
+        if (cycloneMapZoomInput) cycloneMapZoomInput.value = String(cycloneMapZoom);
+      }
+
+      if (cycloneMapOffsetXInput) {
+        cycloneMapOffsetXInput.addEventListener('input', (e) => {
+          cycloneMapOffsetX = parseInt(e.target.value, 10) || 0;
+          drawCanvas();
+        });
+      }
+      if (cycloneMapOffsetYInput) {
+        cycloneMapOffsetYInput.addEventListener('input', (e) => {
+          cycloneMapOffsetY = parseInt(e.target.value, 10) || 0;
+          drawCanvas();
+        });
+      }
+      if (cycloneMapZoomInput) {
+        cycloneMapZoomInput.addEventListener('input', (e) => {
+          cycloneMapZoom = parseInt(e.target.value, 10) || 100;
+          drawCanvas();
+        });
+      }
+      if (resetCycloneMapControls) {
+        resetCycloneMapControls.addEventListener('click', () => {
+          cycloneMapOffsetX = 0;
+          cycloneMapOffsetY = 0;
+          cycloneMapZoom = 100;
+          syncCycloneMapControlsFromState();
+          drawCanvas();
+        });
       }
 
       function applyMmsCycloneToPost(storm) {
@@ -4141,10 +4232,20 @@
       const yFull = ((latN - lat) / (latN - latS)) * fullH;
       const sx = layout.crop ? layout.crop.sx : 0;
       const sy = layout.crop ? layout.crop.sy : 0;
+      const srcDispW = layout.crop ? layout.crop.sw : fullW;
+      const srcDispH = layout.crop ? layout.crop.sh : fullH;
+      const scaleX = srcDispW > 0 ? layout.width / srcDispW : 1;
+      const scaleY = srcDispH > 0 ? layout.height / srcDispH : 1;
       return {
-        x: layout.x + (xFull - sx),
-        y: layout.y + (yFull - sy),
+        x: layout.x + (xFull - sx) * scaleX,
+        y: layout.y + (yFull - sy) * scaleY,
       };
+    }
+
+    function clipWeatherMapToCanvas() {
+      ctx.beginPath();
+      ctx.rect(0, 0, canvas.width, canvas.height);
+      ctx.clip();
     }
 
     function weatherDestinationLonLat(lon, lat, bearingDeg, distanceKm) {
@@ -4173,6 +4274,7 @@
       const labeledRingKm = { 100: true, 2000: true };
 
       ctx.save();
+      clipWeatherMapToCanvas();
       ctx.beginPath();
       ctx.rect(layout.x, layout.y, layout.width, layout.height);
       ctx.clip();
@@ -4259,6 +4361,7 @@
         return;
       }
       ctx.save();
+      clipWeatherMapToCanvas();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       ctx.shadowColor = 'transparent';
@@ -4318,6 +4421,10 @@
       if (!SYNOPTIC_MODE || !layout || !weatherCyclonesEnabled || !weatherCyclones.length) return;
       const { lonW, lonE, latN, latS } = WEATHER_SYNOPTIC_BOUNDS;
       ctx.save();
+      clipWeatherMapToCanvas();
+      ctx.beginPath();
+      ctx.rect(layout.x, layout.y, layout.width, layout.height);
+      ctx.clip();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       ctx.shadowColor = 'transparent';
@@ -4428,6 +4535,7 @@
       const layout = getWeatherSynopticLayout();
       if (!layout) return;
       ctx.save();
+      clipWeatherMapToCanvas();
       ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
       ctx.shadowOffsetX = 0;
