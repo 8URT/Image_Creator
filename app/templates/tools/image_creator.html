@@ -600,7 +600,30 @@
               Fetch cyclone
             </button>
             <p id="cycloneFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
-            <div id="mmsCyclonePreview" class="space-y-1 text-xs text-gray-600 hidden"></div>
+
+            <div id="cycloneKpiEditSection" class="mt-3 pt-3 border-t border-gray-200 space-y-2">
+              <label class="block font-bold text-gray-600 text-xs">KPI (carte)</label>
+              <div>
+                <label for="cycloneKpiPosition" class="block text-[11px] text-gray-500 mb-0.5">Position</label>
+                <input type="text" id="cycloneKpiPosition" placeholder="ex. 5.7°S 88.4°E" class="w-full px-3 py-1.5 border border-gray-300 rounded focus:border-blue-500 focus:ring-1 focus:ring-blue-100 transition-all duration-300 text-sm" />
+              </div>
+              <div>
+                <label for="cycloneKpiPressure" class="block text-[11px] text-gray-500 mb-0.5">Pression</label>
+                <input type="text" id="cycloneKpiPressure" placeholder="ex. 995 hPa" class="w-full px-3 py-1.5 border border-gray-300 rounded focus:border-blue-500 focus:ring-1 focus:ring-blue-100 transition-all duration-300 text-sm" />
+              </div>
+              <div>
+                <label for="cycloneKpiMovement" class="block text-[11px] text-gray-500 mb-0.5">Mouvement</label>
+                <input type="text" id="cycloneKpiMovement" placeholder="ex. W 15 km/h" class="w-full px-3 py-1.5 border border-gray-300 rounded focus:border-blue-500 focus:ring-1 focus:ring-blue-100 transition-all duration-300 text-sm" />
+              </div>
+              <div>
+                <label for="cycloneKpiDistanceMaurice" class="block text-[11px] text-gray-500 mb-0.5">Distance de Maurice</label>
+                <input type="text" id="cycloneKpiDistanceMaurice" placeholder="ex. 3685 ENE" class="w-full px-3 py-1.5 border border-gray-300 rounded focus:border-blue-500 focus:ring-1 focus:ring-blue-100 transition-all duration-300 text-sm" />
+              </div>
+              <div>
+                <label for="cycloneKpiDistanceRodrigues" class="block text-[11px] text-gray-500 mb-0.5">Distance de Rodrigues</label>
+                <input type="text" id="cycloneKpiDistanceRodrigues" placeholder="ex. 3115 ENE" class="w-full px-3 py-1.5 border border-gray-300 rounded focus:border-blue-500 focus:ring-1 focus:ring-blue-100 transition-all duration-300 text-sm" />
+              </div>
+            </div>
 
             <div class="mt-3 pt-3 border-t border-gray-200 space-y-3">
               <div>
@@ -2505,7 +2528,11 @@
     if (CYCLONE_MODE) {
       const fetchCycloneButton = document.getElementById('fetchCycloneButton');
       const cycloneFetchStatus = document.getElementById('cycloneFetchStatus');
-      const mmsCyclonePreview = document.getElementById('mmsCyclonePreview');
+      const cycloneKpiPosition = document.getElementById('cycloneKpiPosition');
+      const cycloneKpiPressure = document.getElementById('cycloneKpiPressure');
+      const cycloneKpiMovement = document.getElementById('cycloneKpiMovement');
+      const cycloneKpiDistanceMaurice = document.getElementById('cycloneKpiDistanceMaurice');
+      const cycloneKpiDistanceRodrigues = document.getElementById('cycloneKpiDistanceRodrigues');
       const cycloneRemarksTitleInput = document.getElementById('cycloneRemarksTitleInput');
       const cycloneRemarksInput = document.getElementById('cycloneRemarksInput');
       const cycloneRemarksSize = document.getElementById('cycloneRemarksSize');
@@ -2523,6 +2550,40 @@
         setImageBackground(tint);
         setGradientBackground(tint);
       }
+
+      function fillCycloneKpiInputs(storm) {
+        const s = storm || {};
+        if (cycloneKpiPosition) cycloneKpiPosition.value = s.position || '';
+        if (cycloneKpiPressure) cycloneKpiPressure.value = s.pressure || '';
+        if (cycloneKpiMovement) cycloneKpiMovement.value = s.movement || '';
+        if (cycloneKpiDistanceMaurice) cycloneKpiDistanceMaurice.value = s.distance_mauritius || '';
+        if (cycloneKpiDistanceRodrigues) cycloneKpiDistanceRodrigues.value = s.distance_rodrigues || '';
+      }
+
+      function syncCycloneKpisFromInputs() {
+        if (!mmsCycloneStorm || typeof mmsCycloneStorm !== 'object') {
+          mmsCycloneStorm = {};
+        }
+        mmsCycloneStorm.position = cycloneKpiPosition ? cycloneKpiPosition.value.trim() : '';
+        mmsCycloneStorm.pressure = cycloneKpiPressure ? cycloneKpiPressure.value.trim() : '';
+        mmsCycloneStorm.movement = cycloneKpiMovement ? cycloneKpiMovement.value.trim() : '';
+        mmsCycloneStorm.distance_mauritius = cycloneKpiDistanceMaurice
+          ? cycloneKpiDistanceMaurice.value.trim() : '';
+        mmsCycloneStorm.distance_rodrigues = cycloneKpiDistanceRodrigues
+          ? cycloneKpiDistanceRodrigues.value.trim() : '';
+        drawCanvas();
+      }
+
+      [
+        cycloneKpiPosition,
+        cycloneKpiPressure,
+        cycloneKpiMovement,
+        cycloneKpiDistanceMaurice,
+        cycloneKpiDistanceRodrigues,
+      ].forEach((el) => {
+        if (!el) return;
+        el.addEventListener('input', syncCycloneKpisFromInputs);
+      });
 
       if (cycloneRemarksTitleInput) {
         cycloneRemarksTitleInput.addEventListener('input', () => drawCanvas());
@@ -2542,32 +2603,6 @@
         cycloneTintColor.addEventListener('change', onTint);
       }
 
-      function renderMmsCyclonePreview(storm) {
-        if (!mmsCyclonePreview) return;
-        if (!storm) {
-          mmsCyclonePreview.classList.add('hidden');
-          mmsCyclonePreview.innerHTML = '';
-          return;
-        }
-        const rows = [
-          ['Classe', storm.class_fr || storm.class_en || '—'],
-          ['Nom', storm.name || '—'],
-          ['Heure', storm.datetime || '—'],
-          ['Position', storm.position || '—'],
-          ['Pression', storm.pressure || '—'],
-          ['Mouvement', storm.movement || '—'],
-          ['Maurice', storm.distance_mauritius || '—'],
-          ['Rodrigues', storm.distance_rodrigues || '—'],
-        ];
-        mmsCyclonePreview.innerHTML = rows.map(([k, v]) => (
-          `<div class="flex justify-between gap-2"><span class="font-semibold text-gray-500">${k}</span><span class="text-right">${v}</span></div>`
-        )).join('');
-        if (storm.remarks) {
-          mmsCyclonePreview.innerHTML += `<p class="pt-1 text-[11px] text-gray-500 leading-snug">${storm.remarks}</p>`;
-        }
-        mmsCyclonePreview.classList.remove('hidden');
-      }
-
       function applyMmsCycloneToPost(storm) {
         subtitleAllCaps = false;
         if (subtitleCaseToggle) {
@@ -2580,6 +2615,7 @@
           if (titleInput) titleInput.value = 'Aucun système actif (MMS)';
           if (excerptInput) excerptInput.value = '';
           if (cycloneRemarksInput) cycloneRemarksInput.value = '';
+          fillCycloneKpiInputs(null);
           return;
         }
         if (subtitleInput) subtitleInput.value = storm.class_fr || storm.class_en || 'Cyclone';
@@ -2588,6 +2624,7 @@
         if (cycloneRemarksInput) {
           cycloneRemarksInput.value = storm.remarks ? String(storm.remarks).trim() : '';
         }
+        fillCycloneKpiInputs(storm);
       }
 
       async function fetchCycloneAndApply() {
@@ -2613,7 +2650,6 @@
             }
           }
           applyMmsCycloneToPost(mmsCycloneStorm);
-          renderMmsCyclonePreview(mmsCycloneStorm);
           renderCycloneToggleList();
           updateCycloneLayerStatus();
           await loadWeatherSynopticImage(data.synoptic_chart_url || null);
@@ -4411,15 +4447,37 @@
       // Marker drawn later (after dark panels / on website crop) so it stays bright
     }
 
+    function getCycloneKpiValue(inputId, stormKey) {
+      const el = document.getElementById(inputId);
+      if (el) return el.value.trim();
+      if (mmsCycloneStorm && mmsCycloneStorm[stormKey]) {
+        return String(mmsCycloneStorm[stormKey]).trim();
+      }
+      return '';
+    }
+
     function getCycloneKpiChips() {
-      const storm = mmsCycloneStorm;
-      if (!storm) return [];
       return [
-        storm.position ? { label: 'Position', value: storm.position } : null,
-        storm.pressure ? { label: 'Pression', value: storm.pressure } : null,
-        storm.movement ? { label: 'Mouvement', value: storm.movement } : null,
-        storm.distance_mauritius ? { label: 'Distance de Maurice', value: storm.distance_mauritius } : null,
-        storm.distance_rodrigues ? { label: 'Distance de Rodrigues', value: storm.distance_rodrigues } : null,
+        (() => {
+          const value = getCycloneKpiValue('cycloneKpiPosition', 'position');
+          return value ? { label: 'Position', value } : null;
+        })(),
+        (() => {
+          const value = getCycloneKpiValue('cycloneKpiPressure', 'pressure');
+          return value ? { label: 'Pression', value } : null;
+        })(),
+        (() => {
+          const value = getCycloneKpiValue('cycloneKpiMovement', 'movement');
+          return value ? { label: 'Mouvement', value } : null;
+        })(),
+        (() => {
+          const value = getCycloneKpiValue('cycloneKpiDistanceMaurice', 'distance_mauritius');
+          return value ? { label: 'Distance de Maurice', value } : null;
+        })(),
+        (() => {
+          const value = getCycloneKpiValue('cycloneKpiDistanceRodrigues', 'distance_rodrigues');
+          return value ? { label: 'Distance de Rodrigues', value } : null;
+        })(),
       ].filter(Boolean);
     }
 
@@ -5805,7 +5863,7 @@
         }
 
         // Cyclone Tracker: KPI chips sit under the date line
-        if (CYCLONE_MODE && !quoteModeEnabled && mmsCycloneStorm) {
+        if (CYCLONE_MODE && !quoteModeEnabled) {
           currentTextY = drawCycloneKpiChips(currentTextY + 18);
         }
 
