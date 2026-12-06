@@ -1788,15 +1788,16 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
         if not raw_days:
             errors.append("No daily forecast data returned")
         else:
-            # Hero fallback uses today; 5-day widgets start tomorrow
-            today_days = normalize_forecast_days(raw_days, max_days=1, start_from_tomorrow=False)
-            day0 = today_days[0] if today_days else {}
-            days = normalize_forecast_days(raw_days, max_days=max_days, start_from_tomorrow=True)
-            # Free Tomorrow.io plans often return only ~5 days total (today included).
-            # If tomorrow+ is short, prepend today so the bottom strip can show 5 cards.
-            if day0 and len(days) < max_days:
-                days = [day0] + days
-                days = days[:max_days]
+            # Hero = Mauritius today; strip = next contiguous days from today (fill 5 cards)
+            today_iso = datetime.now(MAURITIUS_TZ).date().isoformat()
+            all_days = normalize_forecast_days(raw_days, max_days=7, start_from_tomorrow=False)
+            day0 = next((d for d in all_days if d.get("date") == today_iso), None)
+            if day0 is None:
+                day0 = all_days[0] if all_days else {}
+            # Prefer tomorrow+ for the strip; if API only gives ~4 ahead, use today→ forward
+            days = [d for d in all_days if d.get("date") and d["date"] > today_iso][:max_days]
+            if len(days) < max_days:
+                days = [d for d in all_days if d.get("date") and d["date"] >= today_iso][:max_days]
             if not days:
                 errors.append("No daily forecast data returned")
             else:
