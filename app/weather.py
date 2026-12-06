@@ -453,6 +453,7 @@ def normalize_forecast_days(
 
 
 def build_weather_brief_from_days(days: list[dict]) -> str:
+    """Short one-line fallback from the next forecast day."""
     if not days:
         return ""
     day = days[0]
@@ -461,6 +462,26 @@ def build_weather_brief_from_days(days: list[dict]) -> str:
         f"({day.get('temp', '—')}, précip. {day.get('precipitation', '—')}, "
         f"humidité {day.get('humidity', '—')})"
     )
+
+
+def build_weather_post_from_forecast(
+    today_day: dict | None,
+    upcoming: list[dict] | None,
+) -> str:
+    """French post line from Tomorrow.io — default when MMS bulletin is unavailable."""
+    parts: list[str] = []
+    if today_day:
+        prev = today_day.get("prevision") or "—"
+        temp = today_day.get("temp") or "—"
+        parts.append(f"Aujourd'hui : {prev}, {temp}")
+    for day in (upcoming or [])[:2]:
+        label = day.get("day_label") or "—"
+        prev = day.get("prevision") or "—"
+        temp = day.get("temp") or "—"
+        parts.append(f"{label} : {prev}, {temp}")
+    if not parts:
+        return ""
+    return ". ".join(parts) + "."
 
 
 class _HTMLTextExtractor(HTMLParser):
@@ -1600,16 +1621,12 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
     except Exception as exc:
         errors.append(_friendly_upstream_error(exc, "MMS Rodrigues"))
 
-    # When live MMS is down, restore last good bulletin/details from disk cache
+    # When live MMS is down, keep details/humidity from disk if useful.
+    # Do not auto-restore MMS bulletin text — Tomorrow.io is the default post line;
+    # official MMS wording stays a manual paste in the UI.
     if not mms_live_ok and disk_cached:
-        if not result.get("mms_bulletin") and disk_cached.get("mms_bulletin"):
-            result["mms_bulletin"] = disk_cached.get("mms_bulletin") or ""
+        if not result.get("mms_details") and disk_cached.get("mms_details"):
             result["mms_details"] = disk_cached.get("mms_details") or []
-            result["mms_today"] = disk_cached.get("mms_today")
-            result["mms_from_cache"] = True
-            errors.append("using cached MMS bulletin")
-        if not result.get("mms_bulletin_rodrigues") and disk_cached.get("mms_bulletin_rodrigues"):
-            result["mms_bulletin_rodrigues"] = disk_cached.get("mms_bulletin_rodrigues") or ""
         if not humidity_stations and isinstance(disk_cached.get("mms_humidity_stations"), dict):
             humidity_stations = disk_cached.get("mms_humidity_stations") or {}
 
@@ -1636,7 +1653,8 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
                 errors.append("No daily forecast data returned")
             else:
                 result["days"] = days
-                result["brief"] = build_weather_brief_from_days(days)
+                result["brief"] = build_weather_post_from_forecast(day0, days)
+                result["brief_source"] = "tomorrow.io"
     except Exception as exc:
         errors.append(str(exc))
 
@@ -1800,24 +1818,8 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
     if errors:
         result["error"] = "; ".join(errors)
 
-    # Prefer MMS bulletin text for the Post title line.
-    if result["mms_bulletin"] or result["days"]:
+    if result["mms_bulletin"] or result["days"] or result.get("brief"):
         _weather_forecast_cache["payload"] = result
         _weather_forecast_cache["expires_at"] = now + _CACHE_TTL_SECONDS
-        # Persist successful MMS text so later outages can fall back to it
-        if mms_live_ok or not disk_cached:
-            _save_weather_disk_cache(result)
-        elif result.get("mms_from_cache") and result.get("days"):
-            # Keep previous MMS text, refresh Tomorrow.io fields on disk
-            merged = dict(disk_cached)
-            merged.update({
-                "brief": result.get("brief"),
-                "days": result.get("days"),
-                "days_rodrigues": result.get("days_rodrigues"),
-                "synoptic_chart_url": result.get("synoptic_chart_url"),
-                "synoptic_chart_source": result.get("synoptic_chart_source"),
-                "mms_today": result.get("mms_today") or disk_cached.get("mms_today"),
-                "error": result.get("error"),
-            })
-            _save_weather_disk_cache(merged)
+        _save_weather_disk_cache(result)
     return result
