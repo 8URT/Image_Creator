@@ -43,25 +43,26 @@ try:
 except Exception:
     MAURITIUS_TZ = timezone(timedelta(hours=4))
 
+# Labels follow MMS Mauritius French bulletin wording (not generic FR meteo).
 WEATHER_CODE_FR = {
-    1000: "Ensoleillé",
-    1100: "Plutôt ensoleillé",
-    1101: "Partiellement nuageux",
+    1000: "Beau temps",
+    1100: "Essentiellement beau",
+    1101: "Passages nuageux",
     1102: "Nuageux",
     1001: "Couvert",
-    2000: "Brume",
-    2100: "Brume",
-    4000: "Bruine",
+    2000: "Ciel voilé",
+    2100: "Ciel voilé",
+    4000: "Averses",
     4001: "Pluie",
-    4200: "Pluie légère",
+    4200: "Averses",
     4201: "Forte pluie",
     5000: "Neige",
     5001: "Averses de neige",
     5100: "Neige légère",
     5101: "Forte neige",
-    6000: "Bruine verglaçante",
+    6000: "Pluie verglaçante",
     6001: "Pluie verglaçante",
-    6200: "Pluie verglaçante légère",
+    6200: "Pluie verglaçante",
     6201: "Forte pluie verglaçante",
     7000: "Grêle",
     7101: "Forte grêle",
@@ -153,9 +154,9 @@ def _code_label(code: int | None) -> str:
     if 1000 <= code < 2000:
         return "Nuageux"
     if 2000 <= code < 3000:
-        return "Brume"
+        return "Ciel voilé"
     if 4000 <= code < 5000:
-        return "Pluie"
+        return "Averses"
     if 5000 <= code < 6000:
         return "Neige"
     if 6000 <= code < 7000:
@@ -846,18 +847,21 @@ def _mms_condition_from_text(text: str) -> tuple[str, str]:
         ("averses", "Averses", "🌦️"),
         ("pluie", "Pluie", "🌧️"),
         ("bruine", "Bruine", "🌦️"),
-        ("brouillard", "Brume", "🌫️"),
-        ("brume", "Brume", "🌫️"),
+        ("brouillard", "Brouillard", "🌫️"),
+        ("ciel voilé", "Ciel voilé", "🌫️"),
+        ("ciel voile", "Ciel voilé", "🌫️"),
+        ("brume", "Ciel voilé", "🌫️"),
         ("mi-couvert", "Mi-couvert", "⛅"),
-        ("partiellement nuageux", "Partiellement nuageux", "⛅"),
+        ("passages nuageux", "Passages nuageux", "⛅"),
+        ("partiellement nuageux", "Passages nuageux", "⛅"),
         ("parfois nuageux", "Nuageux", "☁️"),
         ("nuageux", "Nuageux", "☁️"),
         ("couvert", "Couvert", "☁️"),
-        ("beau temps", "Beau", "☀️"),
-        ("essentiellement beau", "Beau", "☀️"),
-        ("ensoleillé", "Ensoleillé", "☀️"),
-        ("ensoleille", "Ensoleillé", "☀️"),
-        (" beau", "Beau", "☀️"),
+        ("beau temps", "Beau temps", "☀️"),
+        ("essentiellement beau", "Essentiellement beau", "☀️"),
+        ("ensoleillé", "Beau temps", "☀️"),
+        ("ensoleille", "Beau temps", "☀️"),
+        (" beau", "Beau temps", "☀️"),
     )
     for needle, label, icon in checks:
         if needle in lower:
