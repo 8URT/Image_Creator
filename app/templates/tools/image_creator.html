@@ -2269,6 +2269,27 @@
     let cycloneMapOffsetY = 0;
     let cycloneMapZoom = 100;
 
+    async function parseJsonResponse(response) {
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const text = await response.text();
+      if (response.redirected || response.status === 401 || response.status === 403) {
+        throw new Error('Session expired — please log in again.');
+      }
+      if (!contentType.includes('application/json')) {
+        if (text.trimStart().startsWith('<')) {
+          if (response.status === 502 || response.status === 504 || /gateway|timeout/i.test(text)) {
+            throw new Error('Server timed out while fetching data. Try again.');
+          }
+          throw new Error('Server returned a page instead of data — try refreshing / logging in again.');
+        }
+      }
+      try {
+        return text ? JSON.parse(text) : {};
+      } catch (err) {
+        throw new Error('Invalid server response (not JSON). Try again.');
+      }
+    }
+
     function loadWeatherSynopticImage(url) {
       return new Promise((resolve) => {
         if (!url) {
@@ -2448,7 +2469,7 @@
       const url = forceRefresh ? '/api/weather/cyclones?refresh=1' : '/api/weather/cyclones';
       try {
         const response = await fetch(url, { credentials: 'same-origin' });
-        const data = await response.json();
+        const data = await parseJsonResponse(response);
         weatherCyclones = Array.isArray(data.cyclones) ? data.cyclones : [];
         syncCycloneVisibilityFromList(weatherCyclones);
         const cycloneLayerToggle = document.getElementById('cycloneLayerToggle');
@@ -2520,7 +2541,7 @@
         if (weatherFetchStatus) weatherFetchStatus.textContent = 'Fetching MMS bulletin…';
         try {
           const response = await fetch('/api/weather?refresh=1', { credentials: 'same-origin' });
-          const data = await response.json();
+          const data = await parseJsonResponse(response);
           if (!response.ok || !data.success) {
             throw new Error(data.error || 'Weather fetch failed');
           }
@@ -2724,7 +2745,7 @@
         if (cycloneFetchStatus) cycloneFetchStatus.textContent = 'Fetching MMS + positions…';
         try {
           const response = await fetch('/api/cyclone?refresh=1', { credentials: 'same-origin' });
-          const data = await response.json();
+          const data = await parseJsonResponse(response);
           if (!response.ok || !data.success) {
             throw new Error(data.error || data.mms_error || 'Cyclone fetch failed');
           }

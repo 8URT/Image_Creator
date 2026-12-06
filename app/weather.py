@@ -1541,7 +1541,10 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
         errors.append(f"MMS: {exc}")
 
     try:
-        synoptic = ensure_mms_synoptic_chart(force=force)
+        # Never force-rebuild synoptic inside the weather request — Ogimet/IEM
+        # can exceed the gunicorn worker timeout and return HTML 502 to the UI.
+        # Cache TTL / /api/weather/synoptic still refresh the chart.
+        synoptic = ensure_mms_synoptic_chart(force=False)
         result["synoptic_chart_url"] = synoptic.get("url")
         result["synoptic_chart_source"] = synoptic.get("source_url")
         if synoptic.get("error") and not synoptic.get("url"):

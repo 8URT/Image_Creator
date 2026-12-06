@@ -351,7 +351,7 @@ def fetch_iem_metar_pressures(hours: int = 8) -> list[dict[str, Any]]:
     try:
         resp = requests.get(
             "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?" + q,
-            timeout=60,
+            timeout=25,
             headers=_HEADERS,
         )
         resp.raise_for_status()

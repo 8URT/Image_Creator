@@ -176,7 +176,9 @@ def api_cyclone():
     mms = fetch_mms_current_cyclone(force=force)
     positions = fetch_active_cyclones(force=force)
     try:
-        synoptic = ensure_mms_synoptic_chart(force=force)
+        # Use cached synoptic in this request — a forced rebuild can exceed
+        # the worker timeout and return HTML instead of JSON to the browser.
+        synoptic = ensure_mms_synoptic_chart(force=False)
     except Exception as exc:
         synoptic = {'url': None, 'source_url': None, 'error': str(exc)}
 
