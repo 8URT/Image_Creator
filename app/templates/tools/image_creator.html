@@ -2369,8 +2369,8 @@
       if (CYCLONE_MODE && currentFormat === 'website') {
         const cropH = Math.min(canvas.height, srcH);
         const cropW = Math.min(canvas.width, srcW);
-        // Social dark blocs are 450px each on 1250 → keep the open map strip, centered
-        const socialBloc = 450;
+        // Social dark blocs are 200px each on 1250 → keep the open map strip, centered
+        const socialBloc = 200;
         const clearTop = socialBloc;
         const clearBottom = srcH - socialBloc;
         const clearMid = (clearTop + clearBottom) / 2;
@@ -5823,13 +5823,14 @@
           }
         }
 
-        // Weather / Cyclone: full-width transparent dark blocs (450px top + 450px bottom)
+        // Weather / Cyclone: full-width transparent dark blocs (top + bottom)
         if (SYNOPTIC_MODE && currentFormat === 'social' && !quoteModeEnabled) {
           const hasSynopticText = subtitleLines.length > 0 || titleLines.length > 0 || excerptLines.length > 0
             || (CYCLONE_MODE && mmsCycloneStorm)
             || (WEATHER_MODE && !!weatherToday);
           if (hasSynopticText) {
-            const weatherBlocHeight = Math.min(450, canvas.height);
+            // Cyclone: max 200px so more map shows; Weather keeps 450px for the hero stack
+            const weatherBlocHeight = Math.min(CYCLONE_MODE ? 200 : 450, canvas.height);
             ctx.save();
             ctx.globalCompositeOperation = 'source-over';
             ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
