@@ -74,10 +74,10 @@ WEATHER_CODE_ICON = {
     1000: "☀️",
     1100: "🌤️",
     1101: "⛅",
-    1102: "🌥️",
+    1102: "☁️",
     1001: "☁️",
-    2000: "🌫️",
-    2100: "🌫️",
+    2000: "☁️",
+    2100: "☁️",
     4000: "🌦️",
     4001: "🌧️",
     4200: "🌦️",
@@ -174,6 +174,8 @@ def _code_icon(code: int | None) -> str:
     if code in WEATHER_CODE_ICON:
         return WEATHER_CODE_ICON[code]
     if 1000 <= code < 2000:
+        return "☁️"
+    if 2000 <= code < 3000:
         return "☁️"
     if 4000 <= code < 5000:
         return "🌧️"
