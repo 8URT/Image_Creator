@@ -2574,11 +2574,15 @@
                 weatherFetchStatus.textContent += ' Synoptic chart loaded.';
               }
             } else if (brief) {
-              weatherFetchStatus.textContent = data.weather_error
-                ? `MMS failed (${data.weather_error}); used Tomorrow.io brief.`
-                : 'Forecast line applied to Post title.';
+              weatherFetchStatus.textContent = data.mms_from_cache
+                ? 'MMS unreachable — used cached bulletin + Tomorrow.io.'
+                : (data.weather_error
+                  ? 'MMS unreachable — used Tomorrow.io brief.'
+                  : 'Forecast line applied to Post title.');
             } else {
-              weatherFetchStatus.textContent = data.weather_error || 'Fetched, but bulletin was empty.';
+              weatherFetchStatus.textContent = data.weather_error
+                ? 'MMS unreachable — no forecast text available.'
+                : 'Fetched, but bulletin was empty.';
             }
             if (weatherCyclones.length) {
               weatherFetchStatus.textContent += ` ${weatherCyclones.length} cyclone(s) on map.`;

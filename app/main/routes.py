@@ -110,6 +110,7 @@ def api_weather():
         'synoptic_chart_url': result.get('synoptic_chart_url'),
         'synoptic_chart_source': result.get('synoptic_chart_source'),
         'weather_error': result.get('error'),
+        'mms_from_cache': bool(result.get('mms_from_cache')),
     })
 
 

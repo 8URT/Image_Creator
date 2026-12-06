@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import time
@@ -102,6 +103,37 @@ _FR_MONTHS = (
 
 _weather_forecast_cache: dict[str, Any] = {"expires_at": 0.0, "payload": None}
 _CACHE_TTL_SECONDS = 900
+_WEATHER_DISK_CACHE = "weather_forecast.json"
+
+
+def _weather_disk_cache_path() -> Path:
+    return _synoptic_cache_dir() / _WEATHER_DISK_CACHE
+
+
+def _load_weather_disk_cache() -> dict[str, Any] | None:
+    path = _weather_disk_cache_path()
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _save_weather_disk_cache(payload: dict[str, Any]) -> None:
+    try:
+        path = _weather_disk_cache_path()
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _friendly_upstream_error(exc: BaseException | str, label: str) -> str:
+    text = str(exc)
+    if "ConnectTimeout" in text or "timed out" in text.lower() or "Max retries exceeded" in text:
+        return f"{label} unreachable"
+    return f"{label}: {text}"
 
 
 def _weather_round(value: Any, suffix: str = "") -> str:
@@ -1532,14 +1564,17 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
     errors: list[str] = []
 
     humidity_stations: dict[str, int] = {}
+    disk_cached = _load_weather_disk_cache() or {}
+    mms_live_ok = False
     try:
         mms = fetch_mms_bulletin()
         result["mms_bulletin"] = mms.get("mms_bulletin") or ""
         result["mms_details"] = mms.get("mms_details") or []
         result["mms_today"] = mms.get("mms_today")
         humidity_stations = mms.get("mms_humidity_stations") or {}
+        mms_live_ok = bool(result["mms_bulletin"] or result["mms_today"])
     except Exception as exc:
-        errors.append(f"MMS: {exc}")
+        errors.append(_friendly_upstream_error(exc, "MMS"))
 
     try:
         # Never force-rebuild synoptic inside the weather request — Ogimet/IEM
@@ -1549,11 +1584,11 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
         result["synoptic_chart_url"] = synoptic.get("url")
         result["synoptic_chart_source"] = synoptic.get("source_url")
         if synoptic.get("error") and not synoptic.get("url"):
-            errors.append(f"MMS synoptic: {synoptic['error']}")
+            errors.append(_friendly_upstream_error(synoptic["error"], "MMS synoptic"))
         elif synoptic.get("error"):
             errors.append(f"MMS synoptic (stale cache): {synoptic['error']}")
     except Exception as exc:
-        errors.append(f"MMS synoptic: {exc}")
+        errors.append(_friendly_upstream_error(exc, "MMS synoptic"))
 
     mms_rod_today: dict[str, Any] = {}
     try:
@@ -1563,7 +1598,20 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
         if not humidity_stations:
             humidity_stations = mms_rod.get("mms_humidity_stations") or {}
     except Exception as exc:
-        errors.append(f"MMS Rodrigues: {exc}")
+        errors.append(_friendly_upstream_error(exc, "MMS Rodrigues"))
+
+    # When live MMS is down, restore last good bulletin/details from disk cache
+    if not mms_live_ok and disk_cached:
+        if not result.get("mms_bulletin") and disk_cached.get("mms_bulletin"):
+            result["mms_bulletin"] = disk_cached.get("mms_bulletin") or ""
+            result["mms_details"] = disk_cached.get("mms_details") or []
+            result["mms_today"] = disk_cached.get("mms_today")
+            result["mms_from_cache"] = True
+            errors.append("using cached MMS bulletin")
+        if not result.get("mms_bulletin_rodrigues") and disk_cached.get("mms_bulletin_rodrigues"):
+            result["mms_bulletin_rodrigues"] = disk_cached.get("mms_bulletin_rodrigues") or ""
+        if not humidity_stations and isinstance(disk_cached.get("mms_humidity_stations"), dict):
+            humidity_stations = disk_cached.get("mms_humidity_stations") or {}
 
     result["mms_humidity_stations"] = humidity_stations
     mau_hum, mau_hum_disp = _humidity_for_region(humidity_stations, "Île Maurice")
@@ -1756,4 +1804,20 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
     if result["mms_bulletin"] or result["days"]:
         _weather_forecast_cache["payload"] = result
         _weather_forecast_cache["expires_at"] = now + _CACHE_TTL_SECONDS
+        # Persist successful MMS text so later outages can fall back to it
+        if mms_live_ok or not disk_cached:
+            _save_weather_disk_cache(result)
+        elif result.get("mms_from_cache") and result.get("days"):
+            # Keep previous MMS text, refresh Tomorrow.io fields on disk
+            merged = dict(disk_cached)
+            merged.update({
+                "brief": result.get("brief"),
+                "days": result.get("days"),
+                "days_rodrigues": result.get("days_rodrigues"),
+                "synoptic_chart_url": result.get("synoptic_chart_url"),
+                "synoptic_chart_source": result.get("synoptic_chart_source"),
+                "mms_today": result.get("mms_today") or disk_cached.get("mms_today"),
+                "error": result.get("error"),
+            })
+            _save_weather_disk_cache(merged)
     return result
