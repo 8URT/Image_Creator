@@ -4468,6 +4468,43 @@
       }
     }
 
+    function weatherVmaxHeatColor(vmax) {
+      // Heat scale by intensity (kt): cool cyan → yellow → orange → pink → deep red
+      const v = Number(vmax);
+      if (!Number.isFinite(v)) return 'rgba(252, 165, 165, 0.9)';
+      const stops = [
+        [0, [103, 232, 249]],
+        [25, [253, 230, 138]],
+        [34, [253, 186, 116]],
+        [48, [251, 146, 60]],
+        [64, [251, 113, 133]],
+        [82, [244, 63, 94]],
+        [100, [225, 29, 72]],
+        [115, [190, 18, 60]],
+        [140, [127, 29, 29]],
+      ];
+      const clamped = Math.max(stops[0][0], Math.min(stops[stops.length - 1][0], v));
+      let i = 0;
+      while (i < stops.length - 1 && clamped > stops[i + 1][0]) i += 1;
+      if (i >= stops.length - 1) {
+        const [r, g, b] = stops[stops.length - 1][1];
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+      const [v0, c0] = stops[i];
+      const [v1, c1] = stops[i + 1];
+      const t = v1 === v0 ? 0 : (clamped - v0) / (v1 - v0);
+      const r = Math.round(c0[0] + (c1[0] - c0[0]) * t);
+      const g = Math.round(c0[1] + (c1[1] - c0[1]) * t);
+      const b = Math.round(c0[2] + (c1[2] - c0[2]) * t);
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+
+    function weatherVmaxTrackWidth(vmax) {
+      const v = Number(vmax);
+      if (!Number.isFinite(v)) return 3.5;
+      return Math.max(2.5, Math.min(7.5, 2.2 + (v / 140) * 5.5));
+    }
+
     function drawWeatherCycloneSymbol(x, y, radius, color) {
       // Classic tropical-cyclone “comma” symbol
       ctx.save();
@@ -4536,34 +4573,74 @@
                 || p.y < layout.y - 40 || p.y > layout.y + layout.height + 40) {
               return;
             }
-            trackPts.push(p);
+            const pvmax = pt.vmax_kt != null ? Number(pt.vmax_kt) : null;
+            trackPts.push({
+              x: p.x,
+              y: p.y,
+              vmax: Number.isFinite(pvmax) ? pvmax : null,
+            });
           });
           if (trackPts.length > 1) {
-            // Dark understroke for contrast on light isobars
-            ctx.beginPath();
-            trackPts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-            ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-            ctx.lineWidth = 5;
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
             ctx.setLineDash([]);
-            ctx.stroke();
 
-            ctx.beginPath();
-            trackPts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 3;
-            ctx.setLineDash([8, 5]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            // Past fixes as dots (skip current — drawn as cyclone symbol)
-            trackPts.slice(0, -1).forEach((p) => {
+            // Soft dark underglow for contrast on map / isobars
+            for (let i = 1; i < trackPts.length; i += 1) {
+              const a = trackPts[i - 1];
+              const b = trackPts[i];
+              const segVmax = [a.vmax, b.vmax].filter((n) => n != null && Number.isFinite(n));
+              const vmaxSeg = segVmax.length
+                ? Math.max(...segVmax)
+                : (storm.vmax_kt != null ? Number(storm.vmax_kt) : null);
+              const w = weatherVmaxTrackWidth(vmaxSeg);
               ctx.beginPath();
-              ctx.fillStyle = '#FFFFFF';
-              ctx.strokeStyle = color;
-              ctx.lineWidth = 2;
-              ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+              ctx.lineWidth = w + 3.5;
+              ctx.stroke();
+            }
+
+            // Heat-map segments colored by wind intensity
+            for (let i = 1; i < trackPts.length; i += 1) {
+              const a = trackPts[i - 1];
+              const b = trackPts[i];
+              const segVmax = [a.vmax, b.vmax].filter((n) => n != null && Number.isFinite(n));
+              const vmaxSeg = segVmax.length
+                ? Math.max(...segVmax)
+                : (storm.vmax_kt != null ? Number(storm.vmax_kt) : null);
+              const heat = weatherVmaxHeatColor(vmaxSeg);
+              const w = weatherVmaxTrackWidth(vmaxSeg);
+
+              // Outer glow (heat bloom)
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.strokeStyle = heat;
+              ctx.globalAlpha = 0.28;
+              ctx.lineWidth = w + 6;
+              ctx.stroke();
+              ctx.globalAlpha = 1;
+
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.strokeStyle = heat;
+              ctx.lineWidth = w;
+              ctx.stroke();
+            }
+
+            // Past fixes as intensity-colored dots (skip current — cyclone symbol)
+            trackPts.slice(0, -1).forEach((p) => {
+              const heat = weatherVmaxHeatColor(
+                p.vmax != null ? p.vmax : storm.vmax_kt
+              );
+              ctx.beginPath();
+              ctx.fillStyle = heat;
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+              ctx.lineWidth = 1.5;
+              ctx.arc(p.x, p.y, 3.8, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
             });
