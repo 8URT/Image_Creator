@@ -50,8 +50,8 @@ WEATHER_CODE_FR = {
     1101: "Passages nuageux",
     1102: "Nuageux",
     1001: "Ciel couvert",
-    2000: "Ciel voilé",
-    2100: "Ciel voilé",
+    2000: "Nuageux",
+    2100: "Nuageux",
     4000: "Averses",
     4001: "Pluie",
     4200: "Averses",
@@ -154,7 +154,7 @@ def _code_label(code: int | None) -> str:
     if 1000 <= code < 2000:
         return "Nuageux"
     if 2000 <= code < 3000:
-        return "Ciel voilé"
+        return "Nuageux"
     if 4000 <= code < 5000:
         return "Averses"
     if 5000 <= code < 6000:
@@ -847,10 +847,10 @@ def _mms_condition_from_text(text: str) -> tuple[str, str]:
         ("averses", "Averses", "🌦️"),
         ("pluie", "Pluie", "🌧️"),
         ("bruine", "Bruine", "🌦️"),
-        ("brouillard", "Brouillard", "🌫️"),
-        ("ciel voilé", "Ciel voilé", "🌫️"),
-        ("ciel voile", "Ciel voilé", "🌫️"),
-        ("brume", "Ciel voilé", "🌫️"),
+        ("brouillard", "Nuageux", "☁️"),
+        ("ciel voilé", "Nuageux", "☁️"),
+        ("ciel voile", "Nuageux", "☁️"),
+        ("brume", "Nuageux", "☁️"),
         ("mi-couvert", "Mi-couvert", "⛅"),
         ("passages nuageux", "Passages nuageux", "⛅"),
         ("partiellement nuageux", "Passages nuageux", "⛅"),
