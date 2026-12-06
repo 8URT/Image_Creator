@@ -2778,6 +2778,7 @@
             if (weatherSynopticImage) bits.push('synoptic OK');
             if (data.mms_kept_newer_bulletin) bits.push('kept newer bulletin');
             else if (data.mms_error) bits.push(data.mms_error);
+            if (data.positions_error) bits.push(data.positions_error);
             cycloneFetchStatus.textContent = bits.join(' · ');
           }
           drawCanvas();

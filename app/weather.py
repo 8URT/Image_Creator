@@ -953,10 +953,11 @@ def extract_mms_today_summary(
 
 def _fetch_mms_page(url: str) -> str:
     # Bust intermediate caches on MMS (pages often send max-age=7200)
+    # Short connect timeout: metservice.intnet.mu often hangs from the droplet.
     sep = "&" if "?" in url else "?"
     response = requests.get(
         f"{url}{sep}_={int(time.time())}",
-        timeout=20,
+        timeout=(5, 15),
         headers=_MMS_HEADERS,
     )
     response.raise_for_status()

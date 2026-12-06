@@ -122,7 +122,7 @@ def _in_synoptic_bounds(lat: float, lon: float, pad: float = 2.0) -> bool:
     return (lon_w - pad) <= lon <= (lon_e + pad) and (lat_s - pad) <= lat <= (lat_n + pad)
 
 
-def _fetch_text(url: str, timeout: float = 25.0) -> str:
+def _fetch_text(url: str, timeout: float | tuple[float, float] = (5, 20)) -> str:
     resp = requests.get(url, headers=_HEADERS, timeout=timeout)
     resp.raise_for_status()
     resp.encoding = resp.apparent_encoding or "utf-8"

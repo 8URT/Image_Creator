@@ -351,7 +351,8 @@ def fetch_mms_current_cyclone(force: bool = False) -> dict[str, Any]:
         url = MMS_CURRENT_CYCLONE_URL
         if force:
             url = f"{MMS_CURRENT_CYCLONE_URL}?refresh={int(now)}"
-        resp = requests.get(url, headers=_HEADERS, timeout=30)
+        # (connect, read) — MMS is often unreachable from the droplet; fail fast to cache
+        resp = requests.get(url, headers=_HEADERS, timeout=(5, 15))
         resp.raise_for_status()
         resp.encoding = resp.apparent_encoding or "utf-8"
         storm = _parse_mms_html(resp.text, MMS_CURRENT_CYCLONE_URL)
