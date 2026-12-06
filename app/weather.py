@@ -1529,6 +1529,146 @@ def fetch_mauritius_uv_index() -> dict[str, Any] | None:
         return None
 
 
+def _format_mauritius_clock(iso_local: str) -> str:
+    """Turn Open-Meteo local ISO time into MMS-style 10h01."""
+    try:
+        dt = datetime.fromisoformat(iso_local)
+    except Exception:
+        return ""
+    return f"{dt.hour:02d}h{dt.minute:02d}"
+
+
+def fetch_mauritius_sun_times() -> dict[str, str] | None:
+    """Sunrise / sunset for Port Louis via Open-Meteo (no API key)."""
+    try:
+        response = requests.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": -20.1609,
+                "longitude": 57.5012,
+                "daily": "sunrise,sunset",
+                "timezone": "Indian/Mauritius",
+                "forecast_days": 1,
+            },
+            timeout=(5, 12),
+            headers=_MMS_HEADERS,
+        )
+        response.raise_for_status()
+        daily = (response.json() or {}).get("daily") or {}
+        sunrises = daily.get("sunrise") or []
+        sunsets = daily.get("sunset") or []
+        out: dict[str, str] = {}
+        if sunrises and sunrises[0]:
+            clock = _format_mauritius_clock(str(sunrises[0]))
+            if clock:
+                out["sunrise"] = clock
+        if sunsets and sunsets[0]:
+            clock = _format_mauritius_clock(str(sunsets[0]))
+            if clock:
+                out["sunset"] = clock
+        return out or None
+    except Exception:
+        return None
+
+
+def fetch_mauritius_tide_times() -> dict[str, str] | None:
+    """High/low tide clocks from Open-Meteo marine sea level (modelled, not MMS)."""
+    try:
+        response = requests.get(
+            "https://marine-api.open-meteo.com/v1/marine",
+            params={
+                "latitude": -20.1609,
+                "longitude": 57.5012,
+                "hourly": "sea_level_height_msl",
+                "timezone": "Indian/Mauritius",
+                "forecast_days": 1,
+            },
+            timeout=(5, 15),
+            headers=_MMS_HEADERS,
+        )
+        response.raise_for_status()
+        hourly = (response.json() or {}).get("hourly") or {}
+        times = hourly.get("time") or []
+        heights = hourly.get("sea_level_height_msl") or []
+        if len(times) < 3 or len(heights) != len(times):
+            return None
+
+        highs: list[str] = []
+        lows: list[str] = []
+        for i in range(1, len(heights) - 1):
+            prev_h, cur_h, next_h = heights[i - 1], heights[i], heights[i + 1]
+            if prev_h is None or cur_h is None or next_h is None:
+                continue
+            clock = _format_mauritius_clock(str(times[i]))
+            if not clock:
+                continue
+            if cur_h > prev_h and cur_h > next_h:
+                highs.append(clock)
+            elif cur_h < prev_h and cur_h < next_h:
+                lows.append(clock)
+
+        out: dict[str, str] = {}
+        if highs:
+            out["high_tide"] = " / ".join(highs[:2])
+        if lows:
+            out["low_tide"] = " / ".join(lows[:2])
+        return out or None
+    except Exception:
+        return None
+
+
+def _fill_missing_tide_sun_details(details: list[dict[str, Any]]) -> None:
+    """Add Open-Meteo tide/sun rows when MMS bulletin did not provide them."""
+    have = {d.get("key") for d in details if d.get("key")}
+    if "high_tide" not in have or "low_tide" not in have:
+        tides = fetch_mauritius_tide_times() or {}
+        if "high_tide" not in have and tides.get("high_tide"):
+            details.append(
+                {
+                    "key": "high_tide",
+                    "icon": "🌊",
+                    "label": "Marées hautes",
+                    "value": tides["high_tide"],
+                    "source": "open-meteo",
+                }
+            )
+            have.add("high_tide")
+        if "low_tide" not in have and tides.get("low_tide"):
+            details.append(
+                {
+                    "key": "low_tide",
+                    "icon": "🌊",
+                    "label": "Marées basses",
+                    "value": tides["low_tide"],
+                    "source": "open-meteo",
+                }
+            )
+            have.add("low_tide")
+
+    if "sunrise" not in have or "sunset" not in have:
+        sun = fetch_mauritius_sun_times() or {}
+        if "sunrise" not in have and sun.get("sunrise"):
+            details.append(
+                {
+                    "key": "sunrise",
+                    "icon": "🌅",
+                    "label": "Lever du soleil",
+                    "value": sun["sunrise"],
+                    "source": "open-meteo",
+                }
+            )
+        if "sunset" not in have and sun.get("sunset"):
+            details.append(
+                {
+                    "key": "sunset",
+                    "icon": "🌇",
+                    "label": "Coucher du soleil",
+                    "value": sun["sunset"],
+                    "source": "open-meteo",
+                }
+            )
+
+
 def _ensure_detail(
     details: list[dict[str, Any]],
     item: dict[str, Any],
@@ -1732,6 +1872,10 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
     if not today.get("moon_icon"):
         today.update(moon_phase_for_date(datetime.now(MAURITIUS_TZ)))
 
+    # Tides / sun: MMS first; Open-Meteo model when MMS is unreachable
+    details = result.setdefault("mms_details", [])
+    _fill_missing_tide_sun_details(details)
+
     # Wind: prefer MMS bulletin line, fallback to Tomorrow.io today values
     wind_detail = next((d for d in (result.get("mms_details") or []) if d.get("key") == "wind"), None)
     wind_info = None
@@ -1768,7 +1912,6 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
         today["mauritius"] = mauritius
 
     # Pressure: MMS bulletin first; if missing, Mauritius station MSLP from obs
-    details = result.setdefault("mms_details", [])
     has_pressure = any(d.get("key") == "pressure" and d.get("value") for d in details)
     if not has_pressure:
         obs_pressure = _mauritius_mslp_from_obs()
