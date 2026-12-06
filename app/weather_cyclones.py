@@ -217,9 +217,18 @@ def fetch_active_cyclones(force: bool = False) -> dict[str, Any]:
     """Return active cyclones that fall on (or near) the synoptic map."""
     cache_file = _cache_path()
     now = time.time()
-    if not force and cache_file.exists():
+    cached: dict[str, Any] | None = None
+    if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
+        except Exception:
+            cached = None
+    if cached and not force:
+        # Serve cache on normal reads (even if TTL expired). Full RAMMB scrapes
+        # take 40s+ on the droplet and block the single gunicorn worker.
+        return cached
+    if cached and force:
+        try:
             if now - float(cached.get("fetched_at_epoch") or 0) < _CACHE_TTL_SEC:
                 return cached
         except Exception:

@@ -2563,7 +2563,8 @@
           if (titleInput) titleInput.value = postLine;
           renderWeatherDaysPreview(weatherDays);
           await loadWeatherSynopticImage(data.synoptic_chart_url || null);
-          await loadWeatherCyclonePositions(true);
+          // Use cyclone TTL cache — forced RAMMB scrape is too slow on the droplet
+          await loadWeatherCyclonePositions(false);
           if (weatherFetchStatus) {
             if (mmsBulletin) {
               weatherFetchStatus.textContent = weatherMmsDetails.length

@@ -174,7 +174,9 @@ def api_cyclone():
     """MMS current-storm data + RAMMB positions + shared synoptic chart."""
     force = request.args.get('refresh') in ('1', 'true', 'yes')
     mms = fetch_mms_current_cyclone(force=force)
-    positions = fetch_active_cyclones(force=force)
+    # Positions use TTL cache even on refresh — full RAMMB scrape can take 45s+
+    # and blocks the single worker. MMS still force-refreshes above.
+    positions = fetch_active_cyclones(force=False)
     try:
         # Use cached synoptic in this request — a forced rebuild can exceed
         # the worker timeout and return HTML instead of JSON to the browser.
