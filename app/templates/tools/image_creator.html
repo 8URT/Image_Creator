@@ -5831,7 +5831,7 @@
             || (WEATHER_MODE && !!weatherToday);
           if (hasSynopticText) {
             const topBlocHeight = Math.min(450, canvas.height);
-            // Cyclone: only the bottom panel is capped at 200px; Weather keeps 450 both ends
+            // Cyclone: bottom panel 200px gradient (0 → dark); Weather keeps solid 450
             const bottomBlocHeight = Math.min(
               CYCLONE_MODE ? 200 : 450,
               canvas.height
@@ -5840,7 +5840,16 @@
             ctx.globalCompositeOperation = 'source-over';
             ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
             ctx.fillRect(0, 0, canvas.width, topBlocHeight);
-            ctx.fillRect(0, canvas.height - bottomBlocHeight, canvas.width, bottomBlocHeight);
+            if (CYCLONE_MODE) {
+              const y0 = canvas.height - bottomBlocHeight;
+              const bottomGrad = ctx.createLinearGradient(0, y0, 0, canvas.height);
+              bottomGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+              bottomGrad.addColorStop(1, 'rgba(0, 0, 0, 0.55)');
+              ctx.fillStyle = bottomGrad;
+              ctx.fillRect(0, y0, canvas.width, bottomBlocHeight);
+            } else {
+              ctx.fillRect(0, canvas.height - bottomBlocHeight, canvas.width, bottomBlocHeight);
+            }
             ctx.restore();
           }
           // Bright Mauritius marker + cyclone layer above map + dark panels
