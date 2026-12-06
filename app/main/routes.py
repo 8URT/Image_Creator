@@ -194,8 +194,6 @@ def api_cyclone():
             n1 = str(storm.get('name') or '').upper()
             n2 = str(mms_storm.get('name') or '').upper()
             if n1 and n2 and (n1 == n2 or n1 in n2 or n2 in n1):
-                if mms_storm.get('remarks') and not storm.get('remarks'):
-                    storm['remarks'] = mms_storm.get('remarks')
                 if mms_storm.get('pressure') and not storm.get('pressure'):
                     storm['pressure'] = mms_storm.get('pressure')
                 storm['mms_merged'] = True

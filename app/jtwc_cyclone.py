@@ -298,20 +298,10 @@ def build_storm_from_rammb_jtwc(
             storm["datetime_source"] = "jtwc"
         if jtwc.get("vmax_kt") is not None:
             storm["rammb_vmax_kt"] = jtwc["vmax_kt"]
-        bits = [
-            f"JTWC {jtwc.get('product_id', '').upper()}",
-            storm.get("position") or "",
-        ]
-        if jtwc.get("movement"):
-            bits.append(f"mouvement {jtwc['movement']}")
-        if jtwc.get("vmax_kt") is not None:
-            bits.append(f"vents max {int(jtwc['vmax_kt'])} kt")
-        storm["remarks"] = " · ".join(b for b in bits if b)
+        # Keep remarks empty — brief is filled manually in the UI
+        storm["remarks"] = ""
     else:
-        bits = [f"RAMMB {sid or name}", position]
-        if vmax_f is not None:
-            bits.append(f"vents max {int(vmax_f)} kt")
-        storm["remarks"] = " · ".join(bits)
+        storm["remarks"] = ""
 
     apply_island_distances(storm)
     storm["fetched_at_epoch"] = time.time()
