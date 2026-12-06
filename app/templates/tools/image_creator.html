@@ -4164,7 +4164,7 @@
       const sidePadding = 36;
       const blockPaddingBottom = 10;
       const days = weatherDays.slice(0, 5);
-      const dayBlockHeight = days.length ? 156 : 0;
+      const dayBlockHeight = days.length ? 178 : 0;
       const chips = getWeatherChipRows();
       return {
         height: chips.height + dayBlockHeight + blockPaddingBottom,
@@ -5073,20 +5073,20 @@
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-          ctx.font = '500 17px "Inter", sans-serif';
-          ctx.fillText(dayLabel, centerX, daysY + 26);
+          ctx.font = '500 16px "Inter", sans-serif';
+          ctx.fillText(dayLabel, centerX, daysY + 22);
 
-          ctx.font = '500 34px "Inter", sans-serif';
+          ctx.font = '500 56px "Inter", sans-serif';
           ctx.fillStyle = '#FFFFFF';
-          ctx.fillText(icon, centerX, daysY + 62);
+          ctx.fillText(icon, centerX, daysY + 68);
 
-          ctx.font = '500 15px "Inter", sans-serif';
+          ctx.font = '500 14px "Inter", sans-serif';
           ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-          ctx.fillText(prevision, centerX, daysY + 98);
+          ctx.fillText(prevision, centerX, daysY + 112);
 
-          ctx.font = '600 24px "Inter", sans-serif';
+          ctx.font = '600 22px "Inter", sans-serif';
           ctx.fillStyle = '#FFFFFF';
-          ctx.fillText(temp, centerX, daysY + 130);
+          ctx.fillText(temp, centerX, daysY + 148);
         });
       }
       ctx.restore();
