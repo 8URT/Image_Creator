@@ -7,6 +7,7 @@ from app.budget_catalog import BUDGET_ROOT, load_budget_catalog, is_allowed_budg
 from app.weather import ensure_mms_synoptic_chart, fetch_weather_forecast
 from app.weather_cyclones import fetch_active_cyclones
 from app.mms_cyclone import enrich_mms_storm_with_positions, fetch_mms_current_cyclone
+from app.jtwc_cyclone import build_storm_from_rammb_jtwc
 from datetime import datetime
 
 @bp.route('/')
@@ -172,37 +173,55 @@ def cyclone_creator():
 @bp.route('/api/cyclone')
 @login_required
 def api_cyclone():
-    """MMS current-storm data + RAMMB positions + shared synoptic chart."""
+    """Cyclone Tracker: RAMMB + JTWC by default; MMS optional (often unreachable)."""
     force = request.args.get('refresh') in ('1', 'true', 'yes')
-    mms = fetch_mms_current_cyclone(force=force)
-    # Positions use TTL cache even on refresh — full RAMMB scrape can take 45s+
-    # and blocks the single worker. MMS still force-refreshes above.
+    # Positions: cache-first (full RAMMB scrape is slow on the droplet)
     positions = fetch_active_cyclones(force=False)
+    cyclones = positions.get('cyclones') or []
+
+    # Primary payload without MMS (reachable from Singapore droplet)
+    storm = build_storm_from_rammb_jtwc(cyclones)
+    data_source = (storm or {}).get('data_source') or 'rammb'
+
+    # Soft MMS: use cache / quick attempt only — never block the default path
+    mms = fetch_mms_current_cyclone(force=False)
+    mms_error = mms.get('error')
+    mms_storm = mms.get('storm') if mms.get('success') else None
+    if mms_storm:
+        mms_storm = enrich_mms_storm_with_positions(mms_storm, cyclones)
+        # If names match, keep RAMMB/JTWC KPIs but adopt MMS remarks when present
+        if storm and mms_storm:
+            n1 = str(storm.get('name') or '').upper()
+            n2 = str(mms_storm.get('name') or '').upper()
+            if n1 and n2 and (n1 == n2 or n1 in n2 or n2 in n1):
+                if mms_storm.get('remarks') and not storm.get('remarks'):
+                    storm['remarks'] = mms_storm.get('remarks')
+                if mms_storm.get('pressure') and not storm.get('pressure'):
+                    storm['pressure'] = mms_storm.get('pressure')
+                if mms_storm.get('distance_mauritius') and not storm.get('distance_mauritius'):
+                    storm['distance_mauritius'] = mms_storm.get('distance_mauritius')
+                if mms_storm.get('distance_rodrigues') and not storm.get('distance_rodrigues'):
+                    storm['distance_rodrigues'] = mms_storm.get('distance_rodrigues')
+                storm['mms_merged'] = True
+        elif not storm and mms_storm:
+            storm = mms_storm
+            data_source = 'mms'
+
     try:
-        # Use cached synoptic in this request — a forced rebuild can exceed
-        # the worker timeout and return HTML instead of JSON to the browser.
         synoptic = ensure_mms_synoptic_chart(force=False)
     except Exception as exc:
         synoptic = {'url': None, 'source_url': None, 'error': str(exc)}
 
-    storm = enrich_mms_storm_with_positions(
-        mms.get('storm'),
-        positions.get('cyclones') or [],
-    )
-    mms_error = mms.get('error')
-    if mms.get('kept_newer_bulletin') and mms_error:
-        # Soft warning — still a successful payload
-        pass
-
-    ok = bool(mms.get('success') or positions.get('cyclones') or synoptic.get('url'))
+    ok = bool(storm or cyclones or synoptic.get('url'))
     return jsonify({
         'success': ok,
-        'mms_active': bool(mms.get('active') or bool(storm)),
+        'mms_active': bool(storm),
         'mms_storm': storm,
+        'data_source': data_source,
         'mms_source_url': mms.get('source_url') or 'https://metservice.intnet.mu/current-cyclone.php',
         'mms_error': mms_error,
         'mms_kept_newer_bulletin': bool(mms.get('kept_newer_bulletin')),
-        'cyclones': positions.get('cyclones') or [],
+        'cyclones': cyclones,
         'positions_source': positions.get('source'),
         'positions_error': positions.get('error'),
         'synoptic_chart_url': synoptic.get('url'),
