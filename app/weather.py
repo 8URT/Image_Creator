@@ -249,6 +249,8 @@ def fetch_tomorrow_weather_forecast(location: str | None = None) -> list[dict]:
 
     location = (location or os.environ.get("WEATHER_LOCATION") or DEFAULT_MAURITIUS_LOCATION).strip()
     units = os.environ.get("WEATHER_UNITS", "metric").strip() or "metric"
+    # Ask for enough daily steps so "tomorrow+" can fill a 5-day strip
+    end_time = (datetime.now(timezone.utc) + timedelta(days=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     response = requests.get(
         "https://api.tomorrow.io/v4/weather/forecast",
@@ -257,6 +259,7 @@ def fetch_tomorrow_weather_forecast(location: str | None = None) -> list[dict]:
             "timesteps": "1d",
             "units": units,
             "apikey": api_key,
+            "endTime": end_time,
             "fields": ",".join(
                 [
                     "temperatureMin",
@@ -1789,6 +1792,11 @@ def fetch_weather_forecast(force: bool = False) -> dict[str, Any]:
             today_days = normalize_forecast_days(raw_days, max_days=1, start_from_tomorrow=False)
             day0 = today_days[0] if today_days else {}
             days = normalize_forecast_days(raw_days, max_days=max_days, start_from_tomorrow=True)
+            # Free Tomorrow.io plans often return only ~5 days total (today included).
+            # If tomorrow+ is short, prepend today so the bottom strip can show 5 cards.
+            if day0 and len(days) < max_days:
+                days = [day0] + days
+                days = days[:max_days]
             if not days:
                 errors.append("No daily forecast data returned")
             else:
