@@ -2369,10 +2369,11 @@
       if (CYCLONE_MODE && currentFormat === 'website') {
         const cropH = Math.min(canvas.height, srcH);
         const cropW = Math.min(canvas.width, srcW);
-        // Social dark blocs are 200px each on 1250 → keep the open map strip, centered
-        const socialBloc = 200;
-        const clearTop = socialBloc;
-        const clearBottom = srcH - socialBloc;
+        // Social: 450 top / 200 bottom on 1250 → keep the open map strip, centered
+        const socialBlocTop = 450;
+        const socialBlocBottom = 200;
+        const clearTop = socialBlocTop;
+        const clearBottom = srcH - socialBlocBottom;
         const clearMid = (clearTop + clearBottom) / 2;
         let sy = Math.round(clearMid - cropH / 2);
         sy = Math.max(0, Math.min(srcH - cropH, sy));
@@ -5829,13 +5830,17 @@
             || (CYCLONE_MODE && mmsCycloneStorm)
             || (WEATHER_MODE && !!weatherToday);
           if (hasSynopticText) {
-            // Cyclone: max 200px so more map shows; Weather keeps 450px for the hero stack
-            const weatherBlocHeight = Math.min(CYCLONE_MODE ? 200 : 450, canvas.height);
+            const topBlocHeight = Math.min(450, canvas.height);
+            // Cyclone: only the bottom panel is capped at 200px; Weather keeps 450 both ends
+            const bottomBlocHeight = Math.min(
+              CYCLONE_MODE ? 200 : 450,
+              canvas.height
+            );
             ctx.save();
             ctx.globalCompositeOperation = 'source-over';
             ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-            ctx.fillRect(0, 0, canvas.width, weatherBlocHeight);
-            ctx.fillRect(0, canvas.height - weatherBlocHeight, canvas.width, weatherBlocHeight);
+            ctx.fillRect(0, 0, canvas.width, topBlocHeight);
+            ctx.fillRect(0, canvas.height - bottomBlocHeight, canvas.width, bottomBlocHeight);
             ctx.restore();
           }
           // Bright Mauritius marker + cyclone layer above map + dark panels
