@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from datetime import datetime, timezone
@@ -11,6 +12,11 @@ from zoneinfo import ZoneInfo
 import requests
 
 from app.weather_cyclones import _classify_vmax, _label_fr
+
+# Island reference points (same defaults as Weather Maker)
+_MAURITIUS_LATLON = (-20.1609, 57.5012)
+_RODRIGUES_LATLON = (-19.7244, 63.4271)
+_EARTH_RADIUS_KM = 6371.0
 
 try:
     _MU_TZ = ZoneInfo("Indian/Mauritius")
@@ -59,6 +65,52 @@ def _cardinal_from_deg(deg: float) -> str:
     ]
     idx = int((deg % 360) / 22.5 + 0.5) % 16
     return dirs[idx]
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(p1) * math.cos(p2) * math.sin(dlon / 2) ** 2
+    )
+    return 2 * _EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Initial bearing from point 1 → point 2 (degrees clockwise from N)."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dlon = math.radians(lon2 - lon1)
+    x = math.sin(dlon) * math.cos(p2)
+    y = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dlon)
+    return (math.degrees(math.atan2(x, y)) + 360.0) % 360.0
+
+
+def _distance_from_island(island_lat: float, island_lon: float, lat: float, lon: float) -> str:
+    """MMS-style label: '3685 ENE' (km + 16-point cardinal from the island)."""
+    km = _haversine_km(island_lat, island_lon, lat, lon)
+    bearing = _bearing_deg(island_lat, island_lon, lat, lon)
+    return f"{int(round(km))} {_cardinal_from_deg(bearing)}"
+
+
+def apply_island_distances(storm: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Fill Distance de Maurice / Rodrigues from cyclone lat/lon when available."""
+    if not storm:
+        return storm
+    try:
+        lat = float(storm.get("lat"))
+        lon = float(storm.get("lon"))
+    except (TypeError, ValueError):
+        return storm
+    storm["distance_mauritius"] = _distance_from_island(
+        _MAURITIUS_LATLON[0], _MAURITIUS_LATLON[1], lat, lon
+    )
+    storm["distance_rodrigues"] = _distance_from_island(
+        _RODRIGUES_LATLON[0], _RODRIGUES_LATLON[1], lat, lon
+    )
+    storm["distance_source"] = "coords"
+    return storm
 
 
 def _format_local_datetime(utc_dt: datetime) -> str:
@@ -261,5 +313,6 @@ def build_storm_from_rammb_jtwc(
             bits.append(f"vents max {int(vmax_f)} kt")
         storm["remarks"] = " · ".join(bits)
 
+    apply_island_distances(storm)
     storm["fetched_at_epoch"] = time.time()
     return storm

@@ -7,7 +7,7 @@ from app.budget_catalog import BUDGET_ROOT, load_budget_catalog, is_allowed_budg
 from app.weather import ensure_mms_synoptic_chart, fetch_weather_forecast
 from app.weather_cyclones import fetch_active_cyclones
 from app.mms_cyclone import enrich_mms_storm_with_positions, fetch_mms_current_cyclone
-from app.jtwc_cyclone import build_storm_from_rammb_jtwc
+from app.jtwc_cyclone import apply_island_distances, build_storm_from_rammb_jtwc
 from datetime import datetime
 
 @bp.route('/')
@@ -198,14 +198,14 @@ def api_cyclone():
                     storm['remarks'] = mms_storm.get('remarks')
                 if mms_storm.get('pressure') and not storm.get('pressure'):
                     storm['pressure'] = mms_storm.get('pressure')
-                if mms_storm.get('distance_mauritius') and not storm.get('distance_mauritius'):
-                    storm['distance_mauritius'] = mms_storm.get('distance_mauritius')
-                if mms_storm.get('distance_rodrigues') and not storm.get('distance_rodrigues'):
-                    storm['distance_rodrigues'] = mms_storm.get('distance_rodrigues')
                 storm['mms_merged'] = True
         elif not storm and mms_storm:
             storm = mms_storm
             data_source = 'mms'
+
+    # Always derive MU / Rodrigues distances from cyclone coordinates when known
+    if storm:
+        apply_island_distances(storm)
 
     try:
         synoptic = ensure_mms_synoptic_chart(force=False)
