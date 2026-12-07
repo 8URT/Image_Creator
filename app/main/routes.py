@@ -175,16 +175,16 @@ def cyclone_creator():
 def api_cyclone():
     """Cyclone Tracker: RAMMB + JTWC by default; MMS optional (often unreachable)."""
     force = request.args.get('refresh') in ('1', 'true', 'yes')
-    # Positions: cache-first (full RAMMB scrape is slow on the droplet)
-    positions = fetch_active_cyclones(force=False)
+    # Fetch button (refresh=1) must re-scrape RAMMB; otherwise serve cache-first
+    positions = fetch_active_cyclones(force=force)
     cyclones = positions.get('cyclones') or []
 
     # Primary payload without MMS (reachable from Singapore droplet)
     storm = build_storm_from_rammb_jtwc(cyclones)
     data_source = (storm or {}).get('data_source') or 'rammb'
 
-    # Soft MMS: use cache / quick attempt only — never block the default path
-    mms = fetch_mms_current_cyclone(force=False)
+    # Soft MMS: refresh when asked; otherwise cache / quick attempt
+    mms = fetch_mms_current_cyclone(force=force)
     mms_error = mms.get('error')
     mms_storm = mms.get('storm') if mms.get('success') else None
     if mms_storm:
