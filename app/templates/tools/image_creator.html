@@ -2585,13 +2585,12 @@
           const mmsBulletin = (data.mms_bulletin || '').trim();
           const brief = (data.weather_brief || '').trim();
           const manualMms = weatherMmsManualInput ? weatherMmsManualInput.value.trim() : '';
-          // Default = Tomorrow.io French summary. Live MMS only if present.
-          // Manual paste always wins when the MMS box has text.
-          const postLine = manualMms || mmsBulletin || brief;
           weatherMmsDetails = Array.isArray(data.mms_details) ? data.mms_details : [];
           weatherDays = Array.isArray(data.weather_days) ? data.weather_days : [];
           weatherToday = data.mms_today && typeof data.mms_today === 'object' ? data.mms_today : null;
-          if (subtitleInput) subtitleInput.value = 'Prévision';
+          // Bottom text bloc stays empty by default — fill subtitle/title manually (or via MMS paste)
+          if (subtitleInput) subtitleInput.value = '';
+          if (titleInput) titleInput.value = '';
           subtitleAllCaps = false;
           if (subtitleCaseToggle) {
             subtitleCaseToggle.textContent = 'Tt';
@@ -2599,8 +2598,7 @@
             subtitleCaseToggle.classList.remove('active');
           }
           if (subtitleSizeInput) subtitleSizeInput.value = '24';
-          if (titleInput) titleInput.value = postLine;
-          // If live MMS came back, mirror it into the manual box for editing
+          // Mirror live MMS into the paste box for editing, without putting it on the canvas
           if (mmsBulletin && weatherMmsManualInput && !manualMms) {
             weatherMmsManualInput.value = mmsBulletin;
           }
@@ -2609,14 +2607,15 @@
           // Use cyclone TTL cache — forced RAMMB scrape is too slow on the droplet
           await loadWeatherCyclonePositions(false);
           if (weatherFetchStatus) {
+            weatherFetchStatus.textContent = 'Forecast/map refreshed · bottom text left empty.';
             if (manualMms) {
-              weatherFetchStatus.textContent = 'Manual MMS text kept on title · forecast/map refreshed.';
+              weatherFetchStatus.textContent += ' Use “Apply MMS text” to put pasted bulletin on title.';
             } else if (mmsBulletin) {
-              weatherFetchStatus.textContent = 'Live MMS bulletin applied.';
+              weatherFetchStatus.textContent += ' Live MMS copied to paste box.';
             } else if (brief) {
-              weatherFetchStatus.textContent = 'Tomorrow.io forecast applied (default). Paste MMS below if needed.';
-            } else {
-              weatherFetchStatus.textContent = data.weather_error || 'Fetched, but forecast text was empty.';
+              weatherFetchStatus.textContent += ' Tomorrow.io available; paste text if needed.';
+            } else if (data.weather_error) {
+              weatherFetchStatus.textContent += ` ${data.weather_error}`;
             }
             if (weatherSynopticImage) weatherFetchStatus.textContent += ' Synoptic OK.';
             if (weatherCyclones.length) {
@@ -6751,9 +6750,7 @@
             subtitleCaseToggle.title = 'Subtitle: Normal case (click for All Caps)';
             subtitleCaseToggle.classList.remove('active');
           }
-          if (subtitleInput && !subtitleInput.value.trim()) {
-            subtitleInput.value = 'Prévision';
-          }
+          // Bottom text bloc (Prévision + bulletin) stays empty until typed/pasted
         }
         if (CYCLONE_MODE) {
           if (fontStyleSelect) fontStyleSelect.value = 'Inter';
