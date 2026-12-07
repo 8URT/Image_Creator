@@ -223,8 +223,13 @@ def api_cyclone():
         except Exception as exc:
             heat_wind = {'success': False, 'kind': 'wind', 'error': str(exc), 'cells': []}
         try:
+            # Cloud heat covers the full synoptic canvas (not just around the storm)
             heat_cloud = fetch_field_heatmap(
-                float(storm['lat']), float(storm['lon']), kind='cloud', force=force
+                float(storm['lat']),
+                float(storm['lon']),
+                kind='cloud',
+                coverage='full',
+                force=force,
             )
         except Exception as exc:
             heat_cloud = {'success': False, 'kind': 'cloud', 'error': str(exc), 'cells': []}
