@@ -4441,13 +4441,46 @@
     function drawWeatherMauritiusMarker(layout) {
       if (!layout) return;
       const { muLon, muLat } = WEATHER_SYNOPTIC_BOUNDS;
-      // Secondary islands — smaller + dimmer than Maurice
-      const secondaryIslands = [
-        { name: 'Rodrigues', lon: 63.43, lat: -19.72 },
-        { name: 'Réunion', lon: 55.54, lat: -21.12 },
-        { name: 'Agaléga', lon: 56.60, lat: -10.40 },
-        { name: 'Diego Garcia', lon: 72.40, lat: -7.30 },
+      // Preferred offsets spread Mascarenes so labels don't stack on one side
+      const islands = [
+        {
+          name: 'Réunion', lon: 55.54, lat: -21.12,
+          font: '13px Arial, Helvetica, sans-serif',
+          color: 'rgba(255, 255, 255, 0.58)',
+          dot: 'rgba(255, 255, 255, 0.55)',
+          dotR: 2, dx: -8, dy: 8, align: 'right',
+        },
+        {
+          name: 'Maurice', lon: muLon, lat: muLat,
+          font: '22px Arial, Helvetica, sans-serif',
+          color: '#FFFFFF',
+          dot: '#FFE600',
+          dotR: 3, dx: 10, dy: 8, align: 'left',
+          primary: true,
+        },
+        {
+          name: 'Rodrigues', lon: 63.43, lat: -19.72,
+          font: '13px Arial, Helvetica, sans-serif',
+          color: 'rgba(255, 255, 255, 0.58)',
+          dot: 'rgba(255, 255, 255, 0.55)',
+          dotR: 2, dx: 8, dy: -16, align: 'left',
+        },
+        {
+          name: 'Agaléga', lon: 56.60, lat: -10.40,
+          font: '13px Arial, Helvetica, sans-serif',
+          color: 'rgba(255, 255, 255, 0.58)',
+          dot: 'rgba(255, 255, 255, 0.55)',
+          dotR: 2, dx: 8, dy: -14, align: 'left',
+        },
+        {
+          name: 'Diego Garcia', lon: 72.40, lat: -7.30,
+          font: '13px Arial, Helvetica, sans-serif',
+          color: 'rgba(255, 255, 255, 0.58)',
+          dot: 'rgba(255, 255, 255, 0.55)',
+          dotR: 2, dx: 8, dy: 6, align: 'left',
+        },
       ];
+
       ctx.save();
       clipWeatherMapToCanvas();
       ctx.globalAlpha = 1;
@@ -4456,39 +4489,67 @@
       ctx.shadowBlur = 0;
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 0;
-      ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
 
-      secondaryIslands.forEach((isle) => {
+      const placed = [];
+      const pad = 4;
+      const boxesOverlap = (a, b) => !(
+        a.x2 + pad < b.x1 || b.x2 + pad < a.x1 || a.y2 + pad < b.y1 || b.y2 + pad < a.y1
+      );
+
+      islands.forEach((isle) => {
         const p = weatherLonLatToCanvasXY(isle.lon, isle.lat, layout);
         if (p.x < layout.x - 8 || p.x > layout.x + layout.width + 8
             || p.y < layout.y - 8 || p.y > layout.y + layout.height + 8) {
           return;
         }
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+
+        ctx.font = isle.font;
+        const metrics = ctx.measureText(isle.name);
+        const textW = metrics.width;
+        const textH = isle.primary ? 22 : 13;
+        let labelX = isle.align === 'right' ? (p.x + isle.dx - textW) : (p.x + isle.dx);
+        let labelY = p.y + isle.dy;
+
+        // Nudge vertically until the label box clears already-placed labels
+        let box = {
+          x1: labelX,
+          y1: labelY,
+          x2: labelX + textW,
+          y2: labelY + textH,
+        };
+        let guard = 0;
+        while (placed.some((other) => boxesOverlap(box, other)) && guard < 24) {
+          labelY += (isle.primary ? 10 : 12);
+          box = {
+            x1: labelX,
+            y1: labelY,
+            x2: labelX + textW,
+            y2: labelY + textH,
+          };
+          guard += 1;
+        }
+
+        // Keep label inside the map frame when possible
+        labelX = Math.max(layout.x + 4, Math.min(labelX, layout.x + layout.width - textW - 4));
+        labelY = Math.max(layout.y + 4, Math.min(labelY, layout.y + layout.height - textH - 4));
+        box = {
+          x1: labelX,
+          y1: labelY,
+          x2: labelX + textW,
+          y2: labelY + textH,
+        };
+        placed.push(box);
+
+        ctx.fillStyle = isle.dot;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, isle.dotR, 0, Math.PI * 2);
         ctx.fill();
-        ctx.font = '13px Arial, Helvetica, sans-serif';
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
-        ctx.fillText(isle.name, p.x + 7, p.y + 5);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = isle.color;
+        ctx.fillText(isle.name, labelX, labelY);
       });
 
-      const { x, y } = weatherLonLatToCanvasXY(muLon, muLat, layout);
-      if (x < layout.x - 8 || x > layout.x + layout.width + 8
-          || y < layout.y - 8 || y > layout.y + layout.height + 8) {
-        ctx.restore();
-        return;
-      }
-      // Minimal bright yellow dot
-      ctx.fillStyle = '#FFE600';
-      ctx.beginPath();
-      ctx.arc(x, y, 3, 0, Math.PI * 2);
-      ctx.fill();
-      // "Maurice" label — original map style (22px, +10/+8)
-      ctx.font = '22px Arial, Helvetica, sans-serif';
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillText('Maurice', x + 10, y + 8);
       ctx.restore();
     }
 
