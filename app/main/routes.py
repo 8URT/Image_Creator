@@ -8,6 +8,7 @@ from app.weather import ensure_mms_synoptic_chart, fetch_weather_forecast
 from app.weather_cyclones import fetch_active_cyclones
 from app.mms_cyclone import enrich_mms_storm_with_positions, fetch_mms_current_cyclone
 from app.jtwc_cyclone import apply_island_distances, build_storm_from_rammb_jtwc
+from app.cloud_layer import ensure_cloud_overlay
 from datetime import datetime
 
 @bp.route('/')
@@ -210,7 +211,13 @@ def api_cyclone():
     except Exception as exc:
         synoptic = {'url': None, 'source_url': None, 'error': str(exc)}
 
-    ok = bool(storm or cyclones or synoptic.get('url'))
+    # Cloud underlay is cache-first (slow to rebuild); toggle loads it on demand
+    try:
+        cloud = ensure_cloud_overlay(force=False)
+    except Exception as exc:
+        cloud = {'success': False, 'url': None, 'error': str(exc)}
+
+    ok = bool(storm or cyclones or synoptic.get('url') or cloud.get('url'))
     return jsonify({
         'success': ok,
         'mms_active': bool(storm),
@@ -225,6 +232,29 @@ def api_cyclone():
         'synoptic_chart_url': synoptic.get('url'),
         'synoptic_chart_source': synoptic.get('source_url'),
         'synoptic_error': synoptic.get('error'),
+        'cloud_overlay_url': cloud.get('url'),
+        'cloud_overlay_source': cloud.get('source'),
+        'cloud_overlay_error': cloud.get('error'),
+    }), (200 if ok else 502)
+
+
+@bp.route('/api/cyclone/cloud')
+@login_required
+def api_cyclone_cloud():
+    """Cloud cover underlay (NOMADS GFS mid/high) — hard-edged bands for the cyclone map."""
+    force = request.args.get('refresh') in ('1', 'true', 'yes')
+    try:
+        cloud = ensure_cloud_overlay(force=force)
+    except Exception as exc:
+        cloud = {'success': False, 'url': None, 'error': str(exc)}
+    ok = bool(cloud.get('url'))
+    return jsonify({
+        'success': ok,
+        'cloud_overlay_url': cloud.get('url'),
+        'cloud_overlay_source': cloud.get('source'),
+        'cloud_overlay_error': cloud.get('error'),
+        'cached': bool(cloud.get('cached')),
+        'stale': bool(cloud.get('stale')),
     }), (200 if ok else 502)
 
 

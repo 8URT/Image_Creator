@@ -621,6 +621,19 @@
             <p class="text-[11px] text-gray-500 mb-1">Default: RAMMB + JTWC. MMS is optional (edit KPIs / remarks manually).</p>
             <p id="cycloneFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
 
+            <div class="mt-3 pt-3 border-t border-gray-200 space-y-2">
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="text-xs font-bold text-gray-600">Cloud overlay</span>
+                <span class="relative inline-flex items-center">
+                  <input type="checkbox" id="cycloneCloudOverlayToggle" class="sr-only peer">
+                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
+                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
+                </span>
+              </label>
+              <p class="text-[11px] text-gray-500">Off by default. GFS mid/high cover drawn as hard white bands.</p>
+              <p id="cycloneCloudOverlayStatus" class="text-[11px] text-gray-400 min-h-[1rem]"></p>
+            </div>
+
             <div id="cycloneMapPositionControls" class="mt-3 pt-3 border-t border-gray-200">
               <label class="block font-bold text-gray-600 mb-2 text-xs">Map pan / zoom</label>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
@@ -2289,6 +2302,10 @@
     let cycloneMapOffsetX = 0;
     let cycloneMapOffsetY = 0;
     let cycloneMapZoom = 100;
+    let cycloneCloudOverlayEnabled = false;
+    let cycloneCloudOverlayImage = null;
+    let cycloneCloudOverlayUrl = null;
+    let cycloneCloudOverlayPendingUrl = null;
 
     async function parseJsonResponse(response) {
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
@@ -2337,6 +2354,90 @@
         };
         img.src = url;
       });
+    }
+
+    function loadCycloneCloudOverlayImage(url) {
+      return new Promise((resolve) => {
+        if (!url) {
+          cycloneCloudOverlayImage = null;
+          cycloneCloudOverlayUrl = null;
+          resolve(null);
+          return;
+        }
+        if (cycloneCloudOverlayUrl === url && cycloneCloudOverlayImage
+            && cycloneCloudOverlayImage.complete && cycloneCloudOverlayImage.naturalWidth > 0) {
+          resolve(cycloneCloudOverlayImage);
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          cycloneCloudOverlayImage = img;
+          cycloneCloudOverlayUrl = url;
+          resolve(img);
+        };
+        img.onerror = () => {
+          cycloneCloudOverlayImage = null;
+          cycloneCloudOverlayUrl = null;
+          resolve(null);
+        };
+        img.src = url;
+      });
+    }
+
+    function drawCycloneCloudOverlay(layout) {
+      if (!CYCLONE_MODE || !cycloneCloudOverlayEnabled || !layout) return;
+      if (!cycloneCloudOverlayImage || !cycloneCloudOverlayImage.complete
+          || cycloneCloudOverlayImage.naturalWidth <= 0) {
+        return;
+      }
+      ctx.save();
+      clipWeatherMapToCanvas();
+      ctx.beginPath();
+      ctx.rect(layout.x, layout.y, layout.width, layout.height);
+      ctx.clip();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      if (layout.crop) {
+        ctx.drawImage(
+          cycloneCloudOverlayImage,
+          layout.crop.sx, layout.crop.sy, layout.crop.sw, layout.crop.sh,
+          layout.x, layout.y, layout.width, layout.height
+        );
+      } else {
+        ctx.drawImage(
+          cycloneCloudOverlayImage,
+          layout.x, layout.y, layout.width, layout.height
+        );
+      }
+      ctx.restore();
+    }
+
+    async function ensureCycloneCloudOverlayLoaded(forceRefresh) {
+      const statusEl = document.getElementById('cycloneCloudOverlayStatus');
+      if (statusEl) statusEl.textContent = 'Loading cloud overlay…';
+      try {
+        let url = cycloneCloudOverlayPendingUrl;
+        if (forceRefresh || !url) {
+          const response = await fetch(
+            `/api/cyclone/cloud${forceRefresh ? '?refresh=1' : ''}`,
+            { credentials: 'same-origin' }
+          );
+          const data = await parseJsonResponse(response);
+          if (!response.ok || !data.success || !data.cloud_overlay_url) {
+            throw new Error(data.cloud_overlay_error || data.error || 'Cloud overlay unavailable');
+          }
+          url = data.cloud_overlay_url;
+          cycloneCloudOverlayPendingUrl = url;
+        }
+        const img = await loadCycloneCloudOverlayImage(url);
+        if (!img) throw new Error('Cloud image failed to load');
+        if (statusEl) statusEl.textContent = 'Cloud overlay on';
+        return true;
+      } catch (err) {
+        console.warn(err);
+        if (statusEl) statusEl.textContent = err.message || 'Cloud overlay failed';
+        return false;
+      }
     }
 
     function applyCycloneMapTransform(layout) {
@@ -2815,6 +2916,10 @@
           renderCycloneToggleList();
           updateCycloneLayerStatus();
           await loadWeatherSynopticImage(data.synoptic_chart_url || null);
+          cycloneCloudOverlayPendingUrl = data.cloud_overlay_url || cycloneCloudOverlayPendingUrl;
+          if (cycloneCloudOverlayEnabled && cycloneCloudOverlayPendingUrl) {
+            await loadCycloneCloudOverlayImage(cycloneCloudOverlayPendingUrl);
+          }
           if (cycloneFetchStatus) {
             const bits = [];
             const src = data.data_source || (mmsCycloneStorm && mmsCycloneStorm.data_source) || '';
@@ -2828,6 +2933,8 @@
             }
             bits.push(`${weatherCyclones.length} position(s)`);
             if (weatherSynopticImage) bits.push('synoptic OK');
+            if (cycloneCloudOverlayPendingUrl) bits.push('cloud ready');
+            else if (data.cloud_overlay_error) bits.push(`cloud: ${data.cloud_overlay_error}`);
             if (data.mms_error) bits.push('MMS offline (manual paste OK)');
             if (data.positions_error) bits.push(data.positions_error);
             cycloneFetchStatus.textContent = bits.join(' · ');
@@ -2839,6 +2946,21 @@
         } finally {
           fetchCycloneButton.disabled = false;
         }
+      }
+
+      const cycloneCloudOverlayToggle = document.getElementById('cycloneCloudOverlayToggle');
+      if (cycloneCloudOverlayToggle) {
+        cycloneCloudOverlayEnabled = !!cycloneCloudOverlayToggle.checked;
+        cycloneCloudOverlayToggle.addEventListener('change', async () => {
+          cycloneCloudOverlayEnabled = !!cycloneCloudOverlayToggle.checked;
+          if (cycloneCloudOverlayEnabled) {
+            await ensureCycloneCloudOverlayLoaded(!cycloneCloudOverlayPendingUrl);
+          } else {
+            const statusEl = document.getElementById('cycloneCloudOverlayStatus');
+            if (statusEl) statusEl.textContent = 'Cloud overlay off';
+          }
+          drawCanvas();
+        });
       }
 
       if (fetchCycloneButton) {
@@ -5621,6 +5743,10 @@
           drawWeatherMapReferenceLayers(getWeatherSynopticLayout());
         }
         drawWeatherSynopticChart();
+        // Clouds above synoptic, under island labels + cyclone track/icons
+        if (CYCLONE_MODE) {
+          drawCycloneCloudOverlay(getWeatherSynopticLayout());
+        }
       }
       // Cyclone website: map crop only (no text blocs) — markers on the open middle band
       if (CYCLONE_MODE && currentFormat === 'website' && !quoteModeEnabled) {
