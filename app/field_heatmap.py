@@ -15,21 +15,13 @@ _HEADERS = {
 _CACHE: dict[str, Any] = {}
 _CACHE_TTL_SEC = 20 * 60
 
-# Matches app/weather_synoptic.py / frontend WEATHER_SYNOPTIC_BOUNDS
-_FULL_BOUNDS = {
-    "lat_n": 59.5,
-    "lat_s": -78.0,
-    "lon_w": 16.3,
-    "lon_e": 126.3,
-}
 
-
-def _grid_points_centered(
+def _grid_points(
     center_lat: float,
     center_lon: float,
     half_span: float = 10.0,
     step: float = 2.5,
-) -> tuple[list[tuple[float, float]], float, float]:
+) -> list[tuple[float, float]]:
     lats: list[float] = []
     lat = center_lat - half_span
     while lat <= center_lat + half_span + 1e-9:
@@ -40,76 +32,32 @@ def _grid_points_centered(
     while lon <= center_lon + half_span + 1e-9:
         lons.append(round(lon, 3))
         lon += step
-    pts = [(la, lo) for la in lats for lo in lons]
-    return pts, step, step
-
-
-def _grid_points_full(max_points: int = 100) -> tuple[list[tuple[float, float]], float, float]:
-    """Coarse equirectangular grid covering the whole synoptic canvas."""
-    lat_n = _FULL_BOUNDS["lat_n"]
-    lat_s = _FULL_BOUNDS["lat_s"]
-    lon_w = _FULL_BOUNDS["lon_w"]
-    lon_e = _FULL_BOUNDS["lon_e"]
-    lat_span = lat_n - lat_s
-    lon_span = lon_e - lon_w
-    # Prefer roughly square cells in degree space, ≤ max_points
-    aspect = lon_span / lat_span if lat_span else 1.0
-    n_lat = max(6, int(round(math.sqrt(max_points / max(aspect, 0.25)))))
-    n_lon = max(6, int(max_points // n_lat))
-    while n_lat * n_lon > max_points and n_lon > 4:
-        n_lon -= 1
-    while n_lat * n_lon > max_points and n_lat > 4:
-        n_lat -= 1
-
-    step_lat = lat_span / n_lat
-    step_lon = lon_span / n_lon
-    # Cell centers
-    lats = [round(lat_n - (i + 0.5) * step_lat, 3) for i in range(n_lat)]
-    lons = [round(lon_w + (j + 0.5) * step_lon, 3) for j in range(n_lon)]
-    pts = [(la, lo) for la in lats for lo in lons]
-    return pts, step_lat, step_lon
+    pts: list[tuple[float, float]] = []
+    for la in lats:
+        for lo in lons:
+            pts.append((la, lo))
+    return pts
 
 
 def fetch_field_heatmap(
-    center_lat: float | None = None,
-    center_lon: float | None = None,
+    center_lat: float,
+    center_lon: float,
     kind: str = "cloud",
-    coverage: str = "storm",
     force: bool = False,
-    timeout: tuple[float, float] = (4, 20),
+    timeout: tuple[float, float] = (4, 18),
 ) -> dict[str, Any]:
     """
-    Sample an Open-Meteo grid.
-    kind: 'cloud' | 'wind'
-    coverage: 'storm' (around cyclone) | 'full' (entire synoptic canvas)
+    Sample a coarse Open-Meteo grid around the cyclone.
+    kind: 'cloud' (cloud_cover %) or 'wind' (wind_speed_10m kn).
     """
     kind_key = "cloud" if kind == "cloud" else "wind"
-    coverage_key = "full" if coverage == "full" else "storm"
-    if coverage_key == "full":
-        cache_key = f"{kind_key}:full"
-        points, step_lat, step_lon = _grid_points_full()
-        center = {
-            "lat": (_FULL_BOUNDS["lat_n"] + _FULL_BOUNDS["lat_s"]) / 2,
-            "lon": (_FULL_BOUNDS["lon_w"] + _FULL_BOUNDS["lon_e"]) / 2,
-        }
-    else:
-        if center_lat is None or center_lon is None:
-            return {
-                "success": False,
-                "kind": kind_key,
-                "coverage": coverage_key,
-                "cells": [],
-                "error": "center_lat/lon required for storm coverage",
-            }
-        cache_key = f"{kind_key}:storm:{round(center_lat, 1)}:{round(center_lon, 1)}"
-        points, step_lat, step_lon = _grid_points_centered(center_lat, center_lon)
-        center = {"lat": center_lat, "lon": center_lon}
-
+    cache_key = f"{kind_key}:{round(center_lat, 1)}:{round(center_lon, 1)}"
     now = time.time()
     cached = _CACHE.get(cache_key)
     if cached and not force and now - float(cached.get("fetched_at_epoch") or 0) < _CACHE_TTL_SEC:
         return cached
 
+    points = _grid_points(center_lat, center_lon)
     if len(points) > 100:
         points = points[:100]
 
@@ -128,11 +76,7 @@ def fetch_field_heatmap(
     result: dict[str, Any] = {
         "success": False,
         "kind": kind_key,
-        "coverage": coverage_key,
-        "center": center,
-        "step_lat": step_lat,
-        "step_lon": step_lon,
-        "bounds": dict(_FULL_BOUNDS) if coverage_key == "full" else None,
+        "center": {"lat": center_lat, "lon": center_lon},
         "cells": [],
         "source": "open-meteo",
         "fetched_at_epoch": now,
@@ -173,7 +117,10 @@ def fetch_field_heatmap(
         except (TypeError, ValueError):
             continue
         cur = row.get("current") or {}
-        raw = cur.get("cloud_cover") if kind_key == "cloud" else cur.get("wind_speed_10m")
+        if kind_key == "cloud":
+            raw = cur.get("cloud_cover")
+        else:
+            raw = cur.get("wind_speed_10m")
         try:
             value = float(raw)
         except (TypeError, ValueError):
