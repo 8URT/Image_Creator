@@ -621,35 +621,6 @@
             <p class="text-[11px] text-gray-500 mb-1">Default: RAMMB + JTWC. MMS is optional (edit KPIs / remarks manually).</p>
             <p id="cycloneFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
 
-            <div id="cycloneHeatLayerControls" class="mt-3 pt-3 border-t border-gray-200 space-y-2">
-              <label class="block font-bold text-gray-600 mb-1 text-xs">Heat layers</label>
-              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
-                <span class="text-xs text-gray-600">Wind field (JTWC 34/50/64 kt)</span>
-                <span class="relative inline-flex items-center">
-                  <input type="checkbox" id="cycloneWindFieldToggle" class="sr-only peer" checked>
-                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
-                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
-                </span>
-              </label>
-              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
-                <span class="text-xs text-gray-600">Wind heat (Open-Meteo)</span>
-                <span class="relative inline-flex items-center">
-                  <input type="checkbox" id="cycloneHeatWindToggle" class="sr-only peer">
-                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
-                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
-                </span>
-              </label>
-              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
-                <span class="text-xs text-gray-600">Cloud heat (Open-Meteo)</span>
-                <span class="relative inline-flex items-center">
-                  <input type="checkbox" id="cycloneHeatCloudToggle" class="sr-only peer">
-                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
-                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
-                </span>
-              </label>
-              <p class="text-[11px] text-gray-500">Wind field = storm radii. Basin heat = model grid around the cyclone.</p>
-            </div>
-
             <div id="cycloneMapPositionControls" class="mt-3 pt-3 border-t border-gray-200">
               <label class="block font-bold text-gray-600 mb-2 text-xs">Map pan / zoom</label>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
@@ -2318,11 +2289,6 @@
     let cycloneMapOffsetX = 0;
     let cycloneMapOffsetY = 0;
     let cycloneMapZoom = 100;
-    let cycloneWindFieldEnabled = true;
-    let cycloneHeatWindEnabled = false;
-    let cycloneHeatCloudEnabled = false;
-    let cycloneHeatWind = null;
-    let cycloneHeatCloud = null;
 
     async function parseJsonResponse(response) {
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
@@ -2835,8 +2801,6 @@
           }
           mmsCycloneStorm = data.mms_storm && typeof data.mms_storm === 'object' ? data.mms_storm : null;
           weatherCyclones = Array.isArray(data.cyclones) ? data.cyclones : [];
-          cycloneHeatWind = data.heat_wind && data.heat_wind.success ? data.heat_wind : null;
-          cycloneHeatCloud = data.heat_cloud && data.heat_cloud.success ? data.heat_cloud : null;
           syncCycloneVisibilityFromList(weatherCyclones);
           if (cycloneLayerToggle) {
             weatherCyclonesEnabled = !!cycloneLayerToggle.checked;
@@ -2863,9 +2827,6 @@
               bits.push('Aucun système actif');
             }
             bits.push(`${weatherCyclones.length} position(s)`);
-            if (mmsCycloneStorm && mmsCycloneStorm.wind_radii_nm) bits.push('JTWC wind field');
-            if (cycloneHeatWind) bits.push(`wind grid ${cycloneHeatWind.count || cycloneHeatWind.cells.length}`);
-            if (cycloneHeatCloud) bits.push(`cloud grid ${cycloneHeatCloud.count || cycloneHeatCloud.cells.length}`);
             if (weatherSynopticImage) bits.push('synoptic OK');
             if (data.mms_error) bits.push('MMS offline (manual paste OK)');
             if (data.positions_error) bits.push(data.positions_error);
@@ -2878,31 +2839,6 @@
         } finally {
           fetchCycloneButton.disabled = false;
         }
-      }
-
-      const cycloneWindFieldToggle = document.getElementById('cycloneWindFieldToggle');
-      const cycloneHeatWindToggle = document.getElementById('cycloneHeatWindToggle');
-      const cycloneHeatCloudToggle = document.getElementById('cycloneHeatCloudToggle');
-      if (cycloneWindFieldToggle) {
-        cycloneWindFieldEnabled = !!cycloneWindFieldToggle.checked;
-        cycloneWindFieldToggle.addEventListener('change', () => {
-          cycloneWindFieldEnabled = !!cycloneWindFieldToggle.checked;
-          drawCanvas();
-        });
-      }
-      if (cycloneHeatWindToggle) {
-        cycloneHeatWindEnabled = !!cycloneHeatWindToggle.checked;
-        cycloneHeatWindToggle.addEventListener('change', () => {
-          cycloneHeatWindEnabled = !!cycloneHeatWindToggle.checked;
-          drawCanvas();
-        });
-      }
-      if (cycloneHeatCloudToggle) {
-        cycloneHeatCloudEnabled = !!cycloneHeatCloudToggle.checked;
-        cycloneHeatCloudToggle.addEventListener('change', () => {
-          cycloneHeatCloudEnabled = !!cycloneHeatCloudToggle.checked;
-          drawCanvas();
-        });
       }
 
       if (fetchCycloneButton) {
@@ -4590,110 +4526,6 @@
       ctx.restore();
     }
 
-    function drawCycloneWindRadiiHeat(storm, layout) {
-      if (!cycloneWindFieldEnabled || !storm || !layout) return;
-      const radii = storm.wind_radii_nm || (mmsCycloneStorm && mmsCycloneStorm.wind_radii_nm);
-      if (!radii || typeof radii !== 'object') return;
-      const lat = Number(storm.lat);
-      const lon = Number(storm.lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-
-      const radiusForBearing = (q, bearingDeg) => {
-        const b = ((bearingDeg % 360) + 360) % 360;
-        if (b < 90) return Number(q.ne);
-        if (b < 180) return Number(q.se);
-        if (b < 270) return Number(q.sw);
-        return Number(q.nw);
-      };
-
-      // Outer → inner (34 / 50 / 64 kt)
-      const bands = [
-        { key: '34', fill: 'rgba(253, 224, 71, 0.22)', stroke: 'rgba(250, 204, 21, 0.55)' },
-        { key: '50', fill: 'rgba(251, 146, 60, 0.28)', stroke: 'rgba(249, 115, 22, 0.65)' },
-        { key: '64', fill: 'rgba(244, 63, 94, 0.34)', stroke: 'rgba(225, 29, 72, 0.75)' },
-      ];
-
-      bands.forEach((band) => {
-        const q = radii[band.key];
-        if (!q) return;
-        ctx.beginPath();
-        let started = false;
-        for (let a = 0; a <= 360; a += 5) {
-          const nm = radiusForBearing(q, a);
-          if (!Number.isFinite(nm) || nm <= 0) continue;
-          const dest = weatherDestinationLonLat(lon, lat, a, nm * 1.852);
-          const p = weatherLonLatToCanvasXY(dest.lon, dest.lat, layout);
-          if (!started) {
-            ctx.moveTo(p.x, p.y);
-            started = true;
-          } else {
-            ctx.lineTo(p.x, p.y);
-          }
-        }
-        if (!started) return;
-        ctx.closePath();
-        ctx.fillStyle = band.fill;
-        ctx.fill();
-        ctx.strokeStyle = band.stroke;
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-      });
-    }
-
-    function drawCycloneBasinHeatLayer(layout, heat, kind) {
-      if (!layout || !heat || !Array.isArray(heat.cells) || !heat.cells.length) return;
-      const stepDeg = 2.5;
-      // Estimate cell size in canvas px from a mid-grid step
-      const sample = heat.cells[Math.floor(heat.cells.length / 2)] || heat.cells[0];
-      const a = weatherLonLatToCanvasXY(sample.lon, sample.lat, layout);
-      const b = weatherLonLatToCanvasXY(sample.lon + stepDeg, sample.lat, layout);
-      const c = weatherLonLatToCanvasXY(sample.lon, sample.lat - stepDeg, layout);
-      const cellW = Math.max(8, Math.abs(b.x - a.x) * 0.95);
-      const cellH = Math.max(8, Math.abs(c.y - a.y) * 0.95);
-
-      heat.cells.forEach((cell) => {
-        const value = Number(cell.value);
-        if (!Number.isFinite(value)) return;
-        const p = weatherLonLatToCanvasXY(Number(cell.lon), Number(cell.lat), layout);
-        if (p.x < layout.x - cellW || p.x > layout.x + layout.width + cellW
-            || p.y < layout.y - cellH || p.y > layout.y + layout.height + cellH) {
-          return;
-        }
-        let fill = 'rgba(255,255,255,0)';
-        if (kind === 'cloud') {
-          const t = Math.max(0, Math.min(1, value / 100));
-          fill = `rgba(226, 232, 240, ${0.08 + t * 0.42})`;
-        } else {
-          // wind kn → cool→hot
-          const t = Math.max(0, Math.min(1, value / 80));
-          const r = Math.round(56 + t * 199);
-          const g = Math.round(189 - t * 120);
-          const bcol = Math.round(248 - t * 200);
-          fill = `rgba(${r}, ${g}, ${bcol}, ${0.10 + t * 0.45})`;
-        }
-        ctx.fillStyle = fill;
-        ctx.fillRect(p.x - cellW / 2, p.y - cellH / 2, cellW, cellH);
-      });
-    }
-
-    function drawCycloneHeatOverlays(layout) {
-      if (!SYNOPTIC_MODE || !layout || !CYCLONE_MODE) return;
-      ctx.save();
-      clipWeatherMapToCanvas();
-      ctx.beginPath();
-      ctx.rect(layout.x, layout.y, layout.width, layout.height);
-      ctx.clip();
-      ctx.shadowColor = 'transparent';
-      ctx.shadowBlur = 0;
-      if (cycloneHeatCloudEnabled) {
-        drawCycloneBasinHeatLayer(layout, cycloneHeatCloud, 'cloud');
-      }
-      if (cycloneHeatWindEnabled) {
-        drawCycloneBasinHeatLayer(layout, cycloneHeatWind, 'wind');
-      }
-      ctx.restore();
-    }
-
     function drawWeatherCycloneLayer(layout) {
       if (!SYNOPTIC_MODE || !layout || !weatherCyclonesEnabled || !weatherCyclones.length) return;
       const { lonW, lonE, latN, latS } = WEATHER_SYNOPTIC_BOUNDS;
@@ -4727,8 +4559,6 @@
         }
 
         const color = weatherCycloneColor(storm.category);
-        // JTWC wind-field heat (34/50/64 kt radii) under the track
-        drawCycloneWindRadiiHeat(storm, layout);
         const track = Array.isArray(storm.track) ? storm.track : [];
         if (track.length > 1) {
           const trackPts = [];
@@ -5698,7 +5528,6 @@
       // Cyclone website: map crop only (no text blocs) — markers on the open middle band
       if (CYCLONE_MODE && currentFormat === 'website' && !quoteModeEnabled) {
         const websiteMapLayout = getWeatherSynopticLayout();
-        drawCycloneHeatOverlays(websiteMapLayout);
         drawWeatherMauritiusMarker(websiteMapLayout);
         drawWeatherCycloneLayer(websiteMapLayout);
       }
@@ -6101,7 +5930,6 @@
           }
           // Bright Mauritius marker + cyclone layer above map + dark panels
           const weatherMapLayout = getWeatherSynopticLayout();
-          drawCycloneHeatOverlays(weatherMapLayout);
           drawWeatherMauritiusMarker(weatherMapLayout);
           drawWeatherCycloneLayer(weatherMapLayout);
         }

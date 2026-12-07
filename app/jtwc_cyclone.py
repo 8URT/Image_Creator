@@ -43,34 +43,10 @@ _WIND_RE = re.compile(
     r"MAX SUSTAINED WINDS\s*-\s*(\d+)\s*KT",
     re.I,
 )
-_RADII_BLOCK_RE = re.compile(
-    r"RADIUS OF\s+(\d+)\s+KT WINDS\s*-\s*"
-    r"(\d+)\s*NM\s+NORTHEAST QUADRANT\s+"
-    r"(\d+)\s*NM\s+SOUTHEAST QUADRANT\s+"
-    r"(\d+)\s*NM\s+SOUTHWEST QUADRANT\s+"
-    r"(\d+)\s*NM\s+NORTHWEST QUADRANT",
-    re.I,
-)
 _SUBJ_RE = re.compile(
     r"SUBJ/.*?(\d{2})([A-Z])\s*\(([^)]+)\)",
     re.I,
 )
-
-
-def _parse_wind_radii(text: str) -> dict[str, dict[str, float]]:
-    """Parse first (analysis) JTWC wind-radius block → {34:{ne,se,sw,nw}, ...} NM."""
-    out: dict[str, dict[str, float]] = {}
-    for m in _RADII_BLOCK_RE.finditer(text or ""):
-        thr = str(int(m.group(1)))
-        if thr in out:
-            continue  # keep analysis radii; skip forecast repeats
-        out[thr] = {
-            "ne": float(m.group(2)),
-            "se": float(m.group(3)),
-            "sw": float(m.group(4)),
-            "nw": float(m.group(5)),
-        }
-    return out
 
 
 def _rammb_id_to_jtwc_product(storm_id: str) -> str | None:
@@ -206,10 +182,6 @@ def fetch_jtwc_warning(storm_id: str, timeout: tuple[float, float] = (5, 12)) ->
             "very_intense": "Very Intense Tropical Cyclone",
         }.get(kind, "Tropical Cyclone")
 
-    radii = _parse_wind_radii(text)
-    if radii:
-        out["wind_radii_nm"] = radii
-
     # Warning time from header e.g. WTXS31 PGTW 062100
     hdr = re.search(r"PGTW\s+(\d{2})(\d{2})(\d{2})", text)
     if hdr:
@@ -326,8 +298,6 @@ def build_storm_from_rammb_jtwc(
             storm["datetime_source"] = "jtwc"
         if jtwc.get("vmax_kt") is not None:
             storm["rammb_vmax_kt"] = jtwc["vmax_kt"]
-        if jtwc.get("wind_radii_nm"):
-            storm["wind_radii_nm"] = jtwc["wind_radii_nm"]
         # Keep remarks empty — brief is filled manually in the UI
         storm["remarks"] = ""
     else:
@@ -336,33 +306,3 @@ def build_storm_from_rammb_jtwc(
     apply_island_distances(storm)
     storm["fetched_at_epoch"] = time.time()
     return storm
-
-
-def attach_wind_radii_to_cyclones(
-    cyclones: list[dict[str, Any]] | None,
-    storm: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
-    """Copy JTWC wind radii onto the matching RAMMB cyclone for map drawing."""
-    if not cyclones:
-        return []
-    if not storm or not storm.get("wind_radii_nm"):
-        return list(cyclones)
-    name = str(storm.get("name") or "").upper()
-    sid = str(storm.get("rammb_id") or "")
-    out = []
-    for c in cyclones:
-        item = dict(c)
-        cname = str(c.get("name") or "").upper()
-        cid = str(c.get("id") or "")
-        if (sid and cid == sid) or (
-            name and cname and (cname == name or name in cname or cname in name)
-        ):
-            item["wind_radii_nm"] = storm["wind_radii_nm"]
-            if storm.get("lat") is not None:
-                item["lat"] = storm["lat"]
-            if storm.get("lon") is not None:
-                item["lon"] = storm["lon"]
-            if storm.get("rammb_vmax_kt") is not None:
-                item["vmax_kt"] = storm["rammb_vmax_kt"]
-        out.append(item)
-    return out

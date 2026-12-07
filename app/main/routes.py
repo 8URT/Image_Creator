@@ -7,12 +7,7 @@ from app.budget_catalog import BUDGET_ROOT, load_budget_catalog, is_allowed_budg
 from app.weather import ensure_mms_synoptic_chart, fetch_weather_forecast
 from app.weather_cyclones import fetch_active_cyclones
 from app.mms_cyclone import enrich_mms_storm_with_positions, fetch_mms_current_cyclone
-from app.field_heatmap import fetch_field_heatmap
-from app.jtwc_cyclone import (
-    apply_island_distances,
-    attach_wind_radii_to_cyclones,
-    build_storm_from_rammb_jtwc,
-)
+from app.jtwc_cyclone import apply_island_distances, build_storm_from_rammb_jtwc
 from datetime import datetime
 
 @bp.route('/')
@@ -210,25 +205,6 @@ def api_cyclone():
     if storm:
         apply_island_distances(storm)
 
-    cyclones = attach_wind_radii_to_cyclones(cyclones, storm)
-
-    # Optional basin heat layers (Open-Meteo) centered on the active storm
-    heat_wind = None
-    heat_cloud = None
-    if storm and storm.get('lat') is not None and storm.get('lon') is not None:
-        try:
-            heat_wind = fetch_field_heatmap(
-                float(storm['lat']), float(storm['lon']), kind='wind', force=force
-            )
-        except Exception as exc:
-            heat_wind = {'success': False, 'kind': 'wind', 'error': str(exc), 'cells': []}
-        try:
-            heat_cloud = fetch_field_heatmap(
-                float(storm['lat']), float(storm['lon']), kind='cloud', force=force
-            )
-        except Exception as exc:
-            heat_cloud = {'success': False, 'kind': 'cloud', 'error': str(exc), 'cells': []}
-
     try:
         synoptic = ensure_mms_synoptic_chart(force=False)
     except Exception as exc:
@@ -246,8 +222,6 @@ def api_cyclone():
         'cyclones': cyclones,
         'positions_source': positions.get('source'),
         'positions_error': positions.get('error'),
-        'heat_wind': heat_wind,
-        'heat_cloud': heat_cloud,
         'synoptic_chart_url': synoptic.get('url'),
         'synoptic_chart_source': synoptic.get('source_url'),
         'synoptic_error': synoptic.get('error'),
