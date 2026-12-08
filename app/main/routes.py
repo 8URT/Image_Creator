@@ -9,6 +9,9 @@ from app.weather_cyclones import fetch_active_cyclones
 from app.mms_cyclone import enrich_mms_storm_with_positions, fetch_mms_current_cyclone
 from app.jtwc_cyclone import apply_island_distances, build_storm_from_rammb_jtwc
 from app.cloud_layer import ensure_cloud_overlay
+from app.mauritius_map import ensure_mauritius_basemap
+from app.rainfall_data import ensure_precip_overlay, fetch_mauritius_precip_stats
+from app.radar_trou_aux_cerfs import ensure_radar_overlay, legend_stops as rainfall_legend_stops
 from datetime import datetime
 
 @bp.route('/')
@@ -263,6 +266,77 @@ def api_cyclone_cloud():
 @login_required
 def ceb_creator_redirect():
     return redirect(url_for('main.cyclone_creator'))
+
+
+@bp.route('/rainfall_creator')
+@login_required
+def rainfall_creator():
+    """Heavy Rainfall Warning — Mauritius 40 km map + rain overlay + manual brief."""
+    from app.models import TemplateConfig
+    config = TemplateConfig.query.filter_by(tool_name='image_creator').first()
+    config_dict = config.get_config() if config else {}
+
+    log_usage('rainfall_creator')
+
+    return render_template(
+        'tools/image_creator.html',
+        template_config=config_dict,
+        rainfall_mode=True,
+    )
+
+
+@bp.route('/api/rainfall')
+@login_required
+def api_rainfall():
+    """Mauritius basemap; rain layers only when map_only is not set."""
+    force = request.args.get('refresh') in ('1', 'true', 'yes')
+    map_only = request.args.get('map_only') in ('1', 'true', 'yes')
+    basemap = ensure_mauritius_basemap(force=force)
+
+    if map_only:
+        ok = bool(basemap.get('url'))
+        return jsonify({
+            'success': ok,
+            'mauritius_map_url': basemap.get('url'),
+            'bounds': basemap.get('bounds'),
+            'map_only': True,
+            'error': None if ok else (basemap.get('error') or 'Basemap unavailable'),
+        }), (200 if ok else 502)
+
+    precip = fetch_mauritius_precip_stats(force=force)
+    try:
+        precip_overlay = ensure_precip_overlay(force=force)
+    except Exception as exc:
+        precip_overlay = {'success': False, 'url': None, 'error': str(exc)}
+    try:
+        radar = ensure_radar_overlay(force=force)
+    except Exception as exc:
+        radar = {'success': False, 'url': None, 'error': str(exc)}
+
+    ok = bool(basemap.get('url') or precip_overlay.get('url') or radar.get('url'))
+    return jsonify({
+        'success': ok,
+        'mauritius_map_url': basemap.get('url'),
+        'bounds': basemap.get('bounds'),
+        'precip': {
+            'probability_pct': precip.get('probability_pct'),
+            'mm': precip.get('mm'),
+            'mm_3h': precip.get('mm_3h'),
+            'window_label': precip.get('window_label'),
+            'fetched_at': precip.get('fetched_at'),
+            'error': precip.get('error'),
+            'stale': bool(precip.get('stale')),
+        },
+        'precip_overlay_url': precip_overlay.get('url'),
+        'precip_overlay_error': precip_overlay.get('error'),
+        'radar_overlay_url': radar.get('url'),
+        'radar_overlay_error': radar.get('error'),
+        'radar_overlay_source': radar.get('source'),
+        'radar_cell_count': radar.get('cell_count'),
+        'radar_cells_url': radar.get('cells_url'),
+        'radar_datetime': radar.get('datetime'),
+        'radar_legend': rainfall_legend_stops(),
+    }), (200 if ok else 502)
 
 
 @bp.route('/layout_creator')

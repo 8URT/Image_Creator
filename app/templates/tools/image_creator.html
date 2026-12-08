@@ -460,6 +460,8 @@
               Weather Maker
             {% elif cyclone_mode %}
               Cyclone Tracker
+            {% elif rainfall_mode %}
+              Rainfall Warning
             {% elif budget_mode %}
               Budget 2026-2027
             {% elif force_turf_top_right %}
@@ -500,6 +502,12 @@
               <path d="M3.2 12a8.8 8.8 0 0 1 7.1-8.6c1.1-.2 1.9.8 1.6 1.8A7 7 0 0 0 5.4 12H3.2z"/>
               <circle cx="12" cy="12" r="5.4" fill="none" stroke="currentColor" stroke-width="2.4"/>
               <circle cx="12" cy="12" r="2"/>
+            </svg>
+          </a>
+          <a href="{{ url_for('main.rainfall_creator') }}" class="nav-icon-button" title="Rainfall Warning">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3c.8 1.8 3 4.7 3 7a3 3 0 11-6 0c0-2.3 2.2-5.2 3-7z" />
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 14.5c.4.9 1.4 2.3 1.4 3.4a1.4 1.4 0 11-2.8 0c0-1.1 1-2.5 1.4-3.4zM16 14.5c.4.9 1.4 2.3 1.4 3.4a1.4 1.4 0 11-2.8 0c0-1.1 1-2.5 1.4-3.4z" />
             </svg>
           </a>
           <a href="{{ url_for('main.carousel_creator') }}" class="nav-icon-button" title="Carousel Creator">
@@ -608,6 +616,64 @@
               </label>
               <p id="cycloneLayerStatus" class="text-xs text-gray-500 mt-1.5 min-h-[1rem]"></p>
               <div id="cycloneToggleList" class="mt-2 space-y-1.5 hidden"></div>
+            </div>
+          </div>
+          {% endif %}
+
+          {% if rainfall_mode %}
+          <div id="rainfallFetchSection" class="mb-4 p-3 rounded-lg border border-gray-200 bg-gray-50">
+            <label class="block font-bold text-gray-600 mb-2 text-xs">Rainfall Warning</label>
+            <button type="button" id="fetchRainfallButton" class="w-full px-4 py-2 rounded font-bold text-sm border border-gray-300 bg-white hover:bg-gray-100 transition-all duration-300 mb-2">
+              Fetch rain dots
+            </button>
+            <p class="text-[11px] text-gray-500 mb-1">Map loads by default. Click to fetch radar rain circles.</p>
+            <p id="rainfallFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
+
+            <div class="mt-3 pt-3 border-t border-gray-200 space-y-2">
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="text-xs font-bold text-gray-600">Precip overlay</span>
+                <span class="relative inline-flex items-center">
+                  <input type="checkbox" id="rainfallPrecipOverlayToggle" class="sr-only peer">
+                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
+                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
+                </span>
+              </label>
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="text-xs font-bold text-gray-600">Radar overlay</span>
+                <span class="relative inline-flex items-center">
+                  <input type="checkbox" id="rainfallRadarOverlayToggle" class="sr-only peer" checked>
+                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
+                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
+                </span>
+              </label>
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="text-xs font-bold text-gray-600">Sea particles</span>
+                <span class="relative inline-flex items-center">
+                  <input type="checkbox" id="rainfallSeaParticlesToggle" class="sr-only peer" checked>
+                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
+                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
+                </span>
+              </label>
+            </div>
+
+            <div class="mt-3 pt-3 border-t border-gray-200 space-y-3">
+              <div>
+                <label for="rainfallRemarksTitleInput" class="block font-bold text-gray-600 mb-1 text-xs">Warning title</label>
+                <input type="text" id="rainfallRemarksTitleInput" maxlength="120" value="Avertissement de fortes pluies" placeholder="Warning title" class="w-full px-3 py-2 border border-gray-300 rounded focus:border-blue-500 focus:ring-1 focus:ring-blue-100 transition-all duration-300 text-sm mb-3" />
+                <label for="rainfallRemarksInput" class="block font-bold text-gray-600 mb-1 text-xs">Warning brief</label>
+                <textarea id="rainfallRemarksInput" rows="4" maxlength="900" placeholder="Type the rainfall warning text…" class="w-full px-3 py-2 border border-gray-300 rounded focus:border-blue-500 focus:ring-1 focus:ring-blue-100 transition-all duration-300 resize-y min-h-[80px] text-sm"></textarea>
+              </div>
+              <div>
+                <label class="block font-bold text-gray-600 mb-1 text-xs">Brief size: <span id="rainfallRemarksSizeValue">24</span>px</label>
+                <input type="range" id="rainfallRemarksSize" min="14" max="40" value="24" step="1" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer slider" />
+              </div>
+              <div>
+                <label for="rainfallTintColor" class="block font-bold text-gray-600 mb-1 text-xs">Sea color</label>
+                <div class="flex items-center gap-2">
+                  <input type="color" id="rainfallTintColor" value="#4699C3" class="h-9 w-12 border border-gray-300 rounded cursor-pointer bg-white p-0.5" title="Sea / ocean color" />
+                  <span id="rainfallTintColorHex" class="text-xs text-gray-500 font-mono">#4699C3</span>
+                </div>
+              </div>
             </div>
           </div>
           {% endif %}
@@ -1197,7 +1263,9 @@
     const BUDGET_MODE = {{ 'true' if budget_mode else 'false' }};
     const WEATHER_MODE = {{ 'true' if weather_mode else 'false' }};
     const CYCLONE_MODE = {{ 'true' if cyclone_mode else 'false' }};
+    const RAINFALL_MODE = {{ 'true' if rainfall_mode else 'false' }};
     const SYNOPTIC_MODE = WEATHER_MODE || CYCLONE_MODE;
+    const MAP_POST_MODE = SYNOPTIC_MODE || RAINFALL_MODE;
     const BUDGET_OVERLAY_DEFAULT_OFFSET_Y = -400;
     const BUDGET_OVERLAY_BORDER_WIDTH = 10;
     const BUDGET_OVERLAY_DEFAULT_DIAMETER = 400;
@@ -2306,6 +2374,19 @@
     let cycloneCloudOverlayImage = null;
     let cycloneCloudOverlayUrl = null;
     let cycloneCloudOverlayPendingUrl = null;
+    let rainfallMapImage = null;
+    let rainfallMapUrl = null;
+    let rainfallPrecipOverlayImage = null;
+    let rainfallPrecipOverlayUrl = null;
+    let rainfallRadarOverlayImage = null;
+    let rainfallRadarOverlayUrl = null;
+    let rainfallPrecipOverlayEnabled = false;
+    let rainfallRadarOverlayEnabled = true;
+    let rainfallSeaParticlesEnabled = true;
+    let rainfallPrecipStats = null;
+    let rainfallLegendStops = null;
+    let rainfallRadarDatetime = null;
+    let rainfallSeaParticleCache = null; // { key, particles }
 
     async function parseJsonResponse(response) {
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
@@ -2966,6 +3047,175 @@
       if (fetchCycloneButton) {
         fetchCycloneButton.addEventListener('click', fetchCycloneAndApply);
       }
+    }
+
+    function loadRainfallLayerImage(url, kind) {
+      return new Promise((resolve) => {
+        if (!url) {
+          if (kind === 'map') { rainfallMapImage = null; rainfallMapUrl = null; }
+          if (kind === 'precip') { rainfallPrecipOverlayImage = null; rainfallPrecipOverlayUrl = null; }
+          if (kind === 'radar') { rainfallRadarOverlayImage = null; rainfallRadarOverlayUrl = null; }
+          resolve(null);
+          return;
+        }
+        const currentUrl = kind === 'map' ? rainfallMapUrl
+          : (kind === 'precip' ? rainfallPrecipOverlayUrl : rainfallRadarOverlayUrl);
+        const currentImg = kind === 'map' ? rainfallMapImage
+          : (kind === 'precip' ? rainfallPrecipOverlayImage : rainfallRadarOverlayImage);
+        if (currentUrl === url && currentImg && currentImg.complete && currentImg.naturalWidth > 0) {
+          resolve(currentImg);
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          if (kind === 'map') { rainfallMapImage = img; rainfallMapUrl = url; }
+          if (kind === 'precip') { rainfallPrecipOverlayImage = img; rainfallPrecipOverlayUrl = url; }
+          if (kind === 'radar') { rainfallRadarOverlayImage = img; rainfallRadarOverlayUrl = url; }
+          resolve(img);
+        };
+        img.onerror = () => {
+          if (kind === 'map') { rainfallMapImage = null; rainfallMapUrl = null; }
+          if (kind === 'precip') { rainfallPrecipOverlayImage = null; rainfallPrecipOverlayUrl = null; }
+          if (kind === 'radar') { rainfallRadarOverlayImage = null; rainfallRadarOverlayUrl = null; }
+          resolve(null);
+        };
+        img.src = url;
+      });
+    }
+
+    if (RAINFALL_MODE) {
+      const fetchRainfallButton = document.getElementById('fetchRainfallButton');
+      const rainfallFetchStatus = document.getElementById('rainfallFetchStatus');
+      const rainfallRemarksTitleInput = document.getElementById('rainfallRemarksTitleInput');
+      const rainfallRemarksInput = document.getElementById('rainfallRemarksInput');
+      const rainfallRemarksSize = document.getElementById('rainfallRemarksSize');
+      const rainfallRemarksSizeValue = document.getElementById('rainfallRemarksSizeValue');
+      const rainfallTintColor = document.getElementById('rainfallTintColor');
+      const rainfallTintColorHex = document.getElementById('rainfallTintColorHex');
+      const rainfallPrecipOverlayToggle = document.getElementById('rainfallPrecipOverlayToggle');
+      const rainfallRadarOverlayToggle = document.getElementById('rainfallRadarOverlayToggle');
+      const rainfallSeaParticlesToggle = document.getElementById('rainfallSeaParticlesToggle');
+
+      function applyRainfallCanvasTint(color) {
+        // Tint paints the sea (transparent ocean in the basemap)
+        const tint = (color && /^#[0-9A-Fa-f]{6}$/.test(color)) ? color : '#4699C3';
+        if (rainfallTintColor) rainfallTintColor.value = tint;
+        if (rainfallTintColorHex) rainfallTintColorHex.textContent = tint.toUpperCase();
+        uploadedImage = null;
+        setImageBackground(tint);
+        // Keep bottom gradient on (drawn under the map)
+        setGradientBackground('#000000');
+        gradientPosition = 'bottom';
+        if (typeof updateAlignGradientButtons === 'function') updateAlignGradientButtons();
+        drawCanvas();
+      }
+
+      if (rainfallRemarksTitleInput) rainfallRemarksTitleInput.addEventListener('input', () => drawCanvas());
+      if (rainfallRemarksInput) rainfallRemarksInput.addEventListener('input', () => drawCanvas());
+      if (rainfallRemarksSize && rainfallRemarksSizeValue) {
+        rainfallRemarksSize.addEventListener('input', () => {
+          rainfallRemarksSizeValue.textContent = rainfallRemarksSize.value;
+          drawCanvas();
+        });
+      }
+      if (rainfallTintColor) {
+        const onTint = () => applyRainfallCanvasTint(rainfallTintColor.value);
+        rainfallTintColor.addEventListener('input', onTint);
+        rainfallTintColor.addEventListener('change', onTint);
+      }
+      if (rainfallPrecipOverlayToggle) {
+        rainfallPrecipOverlayEnabled = !!rainfallPrecipOverlayToggle.checked;
+        rainfallPrecipOverlayToggle.addEventListener('change', () => {
+          rainfallPrecipOverlayEnabled = !!rainfallPrecipOverlayToggle.checked;
+          drawCanvas();
+        });
+      }
+      if (rainfallRadarOverlayToggle) {
+        rainfallRadarOverlayEnabled = !!rainfallRadarOverlayToggle.checked;
+        rainfallRadarOverlayToggle.addEventListener('change', () => {
+          rainfallRadarOverlayEnabled = !!rainfallRadarOverlayToggle.checked;
+          drawCanvas();
+        });
+      }
+      if (rainfallSeaParticlesToggle) {
+        rainfallSeaParticlesEnabled = !!rainfallSeaParticlesToggle.checked;
+        rainfallSeaParticlesToggle.addEventListener('change', () => {
+          rainfallSeaParticlesEnabled = !!rainfallSeaParticlesToggle.checked;
+          drawCanvas();
+        });
+      }
+
+      async function loadRainfallBasemapOnly() {
+        if (rainfallFetchStatus) rainfallFetchStatus.textContent = 'Loading Mauritius map…';
+        try {
+          const response = await fetch('/api/rainfall?map_only=1', { credentials: 'same-origin' });
+          const data = await parseJsonResponse(response);
+          if (!response.ok || !data.success) {
+            throw new Error(data.error || 'Basemap failed');
+          }
+          await loadRainfallLayerImage(data.mauritius_map_url || null, 'map');
+          // Keep rain layers empty until Fetch is clicked
+          rainfallPrecipOverlayImage = null;
+          rainfallPrecipOverlayUrl = null;
+          rainfallRadarOverlayImage = null;
+          rainfallRadarOverlayUrl = null;
+          rainfallPrecipStats = null;
+          rainfallLegendStops = null;
+          rainfallRadarDatetime = null;
+          if (rainfallFetchStatus) {
+            rainfallFetchStatus.textContent = rainfallMapImage ? 'Map ready — click Fetch rain dots' : 'Map unavailable';
+          }
+          drawCanvas();
+        } catch (err) {
+          console.error(err);
+          if (rainfallFetchStatus) rainfallFetchStatus.textContent = err.message || 'Basemap failed';
+        }
+      }
+
+      async function fetchRainfallAndApply() {
+        if (!fetchRainfallButton) return;
+        fetchRainfallButton.disabled = true;
+        if (rainfallFetchStatus) rainfallFetchStatus.textContent = 'Fetching rain dots…';
+        try {
+          const response = await fetch('/api/rainfall?refresh=1', { credentials: 'same-origin' });
+          const data = await parseJsonResponse(response);
+          if (!response.ok || !data.success) {
+            throw new Error(data.error || data.precip_overlay_error || data.radar_overlay_error || 'Rainfall fetch failed');
+          }
+          rainfallPrecipStats = data.precip || null;
+          rainfallLegendStops = Array.isArray(data.radar_legend) ? data.radar_legend : null;
+          rainfallRadarDatetime = data.radar_datetime || null;
+          if (data.mauritius_map_url) {
+            await loadRainfallLayerImage(data.mauritius_map_url, 'map');
+          }
+          await loadRainfallLayerImage(data.precip_overlay_url || null, 'precip');
+          await loadRainfallLayerImage(data.radar_overlay_url || null, 'radar');
+          if (rainfallFetchStatus) {
+            const bits = [];
+            if (rainfallMapImage) bits.push('map OK');
+            if (rainfallRadarOverlayImage) {
+              bits.push(data.radar_cell_count != null ? `${data.radar_cell_count} rain dots` : 'radar OK');
+            } else if (data.radar_overlay_error) {
+              bits.push('radar unavailable');
+            }
+            if (rainfallRadarDatetime) bits.push(String(rainfallRadarDatetime));
+            if (rainfallPrecipOverlayImage) bits.push('precip wash');
+            rainfallFetchStatus.textContent = bits.join(' · ') || 'Fetched';
+          }
+          drawCanvas();
+        } catch (err) {
+          console.error(err);
+          if (rainfallFetchStatus) rainfallFetchStatus.textContent = err.message || 'Rainfall fetch failed';
+        } finally {
+          fetchRainfallButton.disabled = false;
+        }
+      }
+
+      if (fetchRainfallButton) {
+        fetchRainfallButton.addEventListener('click', fetchRainfallAndApply);
+      }
+      // Basemap only on load — rain dots wait for the Fetch button
+      setTimeout(() => { loadRainfallBasemapOnly(); }, 200);
     }
 
     turfLogoToggle.addEventListener('change', drawCanvas);
@@ -5074,6 +5324,303 @@
       ctx.restore();
     }
 
+    function getRainfallMapLayout() {
+      if (!RAINFALL_MODE || quoteModeEnabled || currentFormat !== 'social') return null;
+      if (!rainfallMapImage || !rainfallMapImage.complete || rainfallMapImage.naturalWidth <= 0) {
+        return null;
+      }
+      // Fit basemap + rain overlays; +100px down (legend/timestamp stay fixed)
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        x: 0,
+        y: 100,
+        opacity: 1,
+      };
+    }
+
+    function getRainfallSeaParticleField(width, height) {
+      const key = `${width}x${height}`;
+      if (rainfallSeaParticleCache && rainfallSeaParticleCache.key === key) {
+        return rainfallSeaParticleCache.particles;
+      }
+      // Seeded PRNG — stable layout across redraws
+      let seed = (width * 73856093) ^ (height * 19349663) ^ 0x5ea1;
+      const rnd = () => {
+        seed = (seed + 0x6D2B79F5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      const count = Math.max(140, Math.min(240, Math.round((width * height) / 5200)));
+      const particles = [];
+      for (let i = 0; i < count; i++) {
+        const x = rnd() * width;
+        // Bias toward upper/mid sea; keep footer quieter
+        const yBias = Math.pow(rnd(), 0.72);
+        const y = yBias * height * 0.88;
+        const kind = rnd() < 0.18 ? 'glint' : 'dot';
+        const r = kind === 'glint' ? (1.2 + rnd() * 2.4) : (0.7 + rnd() * 1.8);
+        const a = 0.08 + rnd() * 0.14;
+        const angle = (rnd() - 0.5) * 0.7;
+        particles.push({ x, y, r, a, kind, angle });
+      }
+      rainfallSeaParticleCache = { key, particles };
+      return particles;
+    }
+
+    function drawRainfallSeaParticles() {
+      // Over sea tint, under gradient + map (land covers particles)
+      if (!RAINFALL_MODE || quoteModeEnabled || currentFormat !== 'social') return;
+      if (!rainfallSeaParticlesEnabled) return;
+
+      const seaEl = document.getElementById('rainfallTintColor');
+      const seaHex = (seaEl && /^#[0-9A-Fa-f]{6}$/.test(seaEl.value)) ? seaEl.value : '#4699C3';
+      const [sr, sg, sb] = hexToRgb(seaHex);
+      // Light sea-glint tint (blend toward white/cyan)
+      const pr = Math.min(255, Math.round(sr * 0.45 + 210));
+      const pg = Math.min(255, Math.round(sg * 0.45 + 230));
+      const pb = Math.min(255, Math.round(sb * 0.35 + 245));
+
+      const particles = getRainfallSeaParticleField(canvas.width, canvas.height);
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        // Soft vertical falloff so bottom logo zone stays cleaner
+        const yFade = 1 - Math.max(0, (p.y / canvas.height - 0.62) / 0.38);
+        const alpha = p.a * Math.max(0.15, Math.min(1, yFade));
+        ctx.fillStyle = `rgba(${pr},${pg},${pb},${alpha})`;
+        if (p.kind === 'glint') {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.angle);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.r * 2.2, p.r * 0.55, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawRainfallBottomGradient() {
+      // Between sea (bottom) and map/logos — shows through transparent ocean
+      if (!RAINFALL_MODE || quoteModeEnabled || currentFormat !== 'social') return;
+      if (!gradientBgEnabled || gradientBgColor === 'transparent' || gradientPosition === 'off') return;
+      let r = 0, g = 0, b = 0;
+      if (gradientBgColor.startsWith('rgba')) {
+        const m = gradientBgColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (m) { r = +m[1]; g = +m[2]; b = +m[3]; }
+      } else {
+        [r, g, b] = hexToRgb(gradientBgColor);
+      }
+      const h = Math.min(520, Math.round(canvas.height * 0.5));
+      const y0 = canvas.height - h;
+      const grad = ctx.createLinearGradient(0, y0, 0, canvas.height);
+      grad.addColorStop(0, `rgba(${r},${g},${b},0)`);
+      grad.addColorStop(0.4, `rgba(${r},${g},${b},0.4)`);
+      grad.addColorStop(1, `rgba(${r},${g},${b},0.85)`);
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, y0, canvas.width, h);
+      ctx.restore();
+    }
+
+    function drawRainfallMapLayers() {
+      if (!RAINFALL_MODE || quoteModeEnabled) return;
+      const layout = getRainfallMapLayout();
+      if (!layout) return;
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      // Sea is already the canvas bottom layer (imageBg). Do not paint opaque sea here —
+      // it would cover the gradient. Basemap ocean is transparent so sea+gradient show through.
+      ctx.globalAlpha = layout.opacity != null ? layout.opacity : 1;
+      ctx.drawImage(rainfallMapImage, layout.x, layout.y, layout.width, layout.height);
+      ctx.globalAlpha = 1;
+      if (rainfallPrecipOverlayEnabled && rainfallPrecipOverlayImage
+          && rainfallPrecipOverlayImage.complete && rainfallPrecipOverlayImage.naturalWidth > 0) {
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(rainfallPrecipOverlayImage, layout.x, layout.y, layout.width, layout.height);
+        ctx.globalAlpha = 1;
+      }
+      if (rainfallRadarOverlayEnabled && rainfallRadarOverlayImage
+          && rainfallRadarOverlayImage.complete && rainfallRadarOverlayImage.naturalWidth > 0) {
+        ctx.globalAlpha = 1;
+        ctx.drawImage(rainfallRadarOverlayImage, layout.x, layout.y, layout.width, layout.height);
+        ctx.globalAlpha = 1;
+      }
+      ctx.restore();
+    }
+
+    function drawRainfallKpiChips(startY) {
+      // KPI chips disabled — color legend replaces them
+      return startY;
+    }
+
+    function formatRainfallRadarTimestamp(raw) {
+      if (!raw) return '';
+      const s = String(raw).trim();
+      // MMS format: "2026-12-08 13:21"
+      const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+      if (m) {
+        return `${m[3]}/${m[2]}/${m[1]} · ${m[4]}:${m[5]}`;
+      }
+      return s;
+    }
+
+    function drawRainfallColorLegend() {
+      if (!RAINFALL_MODE || quoteModeEnabled || currentFormat !== 'social') return;
+      // Only show once rain dots are on the canvas
+      if (!rainfallRadarOverlayImage || !rainfallRadarOverlayImage.complete
+          || rainfallRadarOverlayImage.naturalWidth <= 0) return;
+      // Sample dBZ-style heatmap ramp (from API when available)
+      const stops = (rainfallLegendStops && rainfallLegendStops.length)
+        ? rainfallLegendStops
+        : [
+            { t: 0.00, rgb: [40, 30, 120], label: '0' },
+            { t: 0.18, rgb: [30, 90, 210], label: '20' },
+            { t: 0.32, rgb: [20, 180, 210], label: '30' },
+            { t: 0.48, rgb: [40, 190, 80], label: '40' },
+            { t: 0.76, rgb: [250, 160, 30], label: '50' },
+            { t: 1.00, rgb: [180, 30, 160], label: '60' },
+          ];
+      const side = 50;
+      const barW = 280;
+      const barH = 14;
+      const x0 = canvas.width - side - barW;
+      const y0 = canvas.height - 168;
+      const title = 'dBZ';
+      const stamp = formatRainfallRadarTimestamp(rainfallRadarDatetime);
+
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.font = '600 14px "Inter", sans-serif';
+      ctx.fillText(title, x0, y0 - 8);
+      if (stamp) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.font = '500 13px "Inter", sans-serif';
+        ctx.fillText(`Radar · ${stamp}`, x0 + barW, y0 - 8);
+      }
+
+      // Continuous color bar
+      for (let px = 0; px < barW; px++) {
+        const t = px / Math.max(1, barW - 1);
+        let color = stops[stops.length - 1].rgb;
+        for (let i = 0; i < stops.length - 1; i++) {
+          const a = stops[i];
+          const b = stops[i + 1];
+          if (t <= b.t || i === stops.length - 2) {
+            const local = b.t <= a.t ? 0 : (t - a.t) / (b.t - a.t);
+            const cl = Math.max(0, Math.min(1, local));
+            color = [
+              Math.round(a.rgb[0] + (b.rgb[0] - a.rgb[0]) * cl),
+              Math.round(a.rgb[1] + (b.rgb[1] - a.rgb[1]) * cl),
+              Math.round(a.rgb[2] + (b.rgb[2] - a.rgb[2]) * cl),
+            ];
+            break;
+          }
+        }
+        ctx.fillStyle = `rgb(${color[0]},${color[1]},${color[2]})`;
+        ctx.fillRect(x0 + px, y0, 1, barH);
+      }
+      // Thin frame
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x0 + 0.5, y0 + 0.5, barW - 1, barH - 1);
+
+      // Tick labels under the bar
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.font = '500 12px "Inter", sans-serif';
+      stops.forEach((stop, i) => {
+        const x = x0 + stop.t * barW;
+        ctx.textAlign = i === 0 ? 'left' : (i === stops.length - 1 ? 'right' : 'center');
+        ctx.fillText(stop.label, x, y0 + barH + 6);
+      });
+      ctx.restore();
+    }
+
+    function drawRainfallRemarks() {
+      if (!RAINFALL_MODE || quoteModeEnabled || currentFormat !== 'social') return;
+      const remarksTitleEl = document.getElementById('rainfallRemarksTitleInput');
+      const remarksInputEl = document.getElementById('rainfallRemarksInput');
+      const remarksSizeEl = document.getElementById('rainfallRemarksSize');
+      const remarks = remarksInputEl ? remarksInputEl.value.trim() : '';
+      const title = remarksTitleEl ? remarksTitleEl.value.trim() : '';
+      if (!remarks && !title) return;
+
+      const side = 50;
+      const maxWidth = canvas.width - side * 2;
+      const fontSizeRaw = remarksSizeEl ? parseInt(remarksSizeEl.value, 10) : 24;
+      const fontSize = Number.isFinite(fontSizeRaw) ? Math.max(14, Math.min(40, fontSizeRaw)) : 24;
+      const titleSize = Math.max(14, Math.round(fontSize * (20 / 24)));
+      const titleGap = Math.max(8, Math.round(fontSize * 0.5));
+      const lineHeight = Math.round(fontSize * (34 / 24));
+      const maxLines = fontSize >= 32 ? 5 : (fontSize >= 28 ? 6 : 7);
+
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `500 ${fontSize}px "Inter", sans-serif`;
+      const drawn = [];
+      if (remarks) {
+        const words = remarks.split(/\s+/);
+        const lines = [];
+        let line = '';
+        words.forEach((word) => {
+          const test = line ? `${line} ${word}` : word;
+          if (ctx.measureText(test).width > maxWidth && line) {
+            lines.push(line);
+            line = word;
+          } else {
+            line = test;
+          }
+        });
+        if (line) lines.push(line);
+        drawn.push(...lines.slice(0, maxLines));
+        if (lines.length > maxLines) {
+          let last = drawn[drawn.length - 1] || '';
+          while (last.length > 4 && ctx.measureText(`${last}…`).width > maxWidth) {
+            last = last.slice(0, -1);
+          }
+          drawn[drawn.length - 1] = `${last.trim()}…`;
+        }
+      }
+      const titleBlockH = title ? (titleSize + (drawn.length ? titleGap : 0)) : 0;
+      // Very top, under the date stamp (date sits at y=50, ~24px tall)
+      const dateShown = !!(showDateToggle && showDateToggle.checked);
+      const y0 = dateShown ? (50 + 28 + 14) : 50;
+      if (title) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.font = `600 ${titleSize}px "Inter", sans-serif`;
+        ctx.fillText(title, side, y0);
+      }
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.font = `500 ${fontSize}px "Inter", sans-serif`;
+      drawn.forEach((text, i) => {
+        ctx.fillText(text, side, y0 + titleBlockH + i * lineHeight);
+      });
+      ctx.restore();
+    }
+
     function drawWeatherTodayHero(startY) {
       if (!getWeatherTodayHeroHeight()) return startY;
       // Temp stack + moon are fixed to the header zone (independent of MÉTÉO text Y)
@@ -5725,8 +6272,8 @@
 
       } else if (!quoteModeEnabled) {
         const isBudgetPost = BUDGET_MODE && currentFormat === 'social';
-        const allowMapOnlyPost = SYNOPTIC_MODE;
-        // No image: grey placeholder unless budget/weather/cyclone map post
+        const allowMapOnlyPost = MAP_POST_MODE;
+        // No image: grey placeholder unless budget/weather/cyclone/rainfall map post
         if (!imageBgEnabled && !isBudgetPost && !allowMapOnlyPost) {
           ctx.fillStyle = '#4a5568';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -5747,6 +6294,12 @@
         if (CYCLONE_MODE) {
           drawCycloneCloudOverlay(getWeatherSynopticLayout());
         }
+      }
+      // Rainfall Warning: sea → particles → gradient → map → logos/text
+      if (RAINFALL_MODE && !quoteModeEnabled) {
+        drawRainfallSeaParticles();
+        drawRainfallBottomGradient();
+        drawRainfallMapLayers();
       }
       // Cyclone website: map crop only (no text blocs) — markers on the open middle band
       if (CYCLONE_MODE && currentFormat === 'website' && !quoteModeEnabled) {
@@ -6019,6 +6572,9 @@
       } else if (CYCLONE_MODE && !quoteModeEnabled) {
         // Cyclone Tracker: title/text up top; MMS remarks stay at bottom
         posY = Math.max(40, effectiveMinY - 50);
+      } else if (RAINFALL_MODE && !quoteModeEnabled) {
+        // Rainfall Warning: keep title zone high; brief sits at bottom
+        posY = Math.max(40, effectiveMinY - 50);
       } else if (WEATHER_MODE && !quoteModeEnabled) {
         // Lock MÉTÉO block to the 50px-above-logo rule (bottom-aligned)
         posY = Math.max(effectiveMinY, maxY);
@@ -6075,8 +6631,10 @@
           [r, g, b] = hexToRgb(gradientBgColor);
         }
 
+        // Rainfall draws its bottom gradient under the map; skip overlay here
+        const skipGradientOverlay = RAINFALL_MODE && !quoteModeEnabled;
         // Only draw gradient if enabled (not transparent) and gradient position is not off
-        if (gradientBgEnabled && gradientBgColor !== 'transparent' && gradientPosition !== 'off') {
+        if (!skipGradientOverlay && gradientBgEnabled && gradientBgColor !== 'transparent' && gradientPosition !== 'off') {
           ctx.save();
           ctx.globalCompositeOperation = selectedBlendMode;
 
@@ -6413,7 +6971,7 @@
           mlinfoLogoX = (canvas.width - mlinfoLogoWidth) / 2; // Center horizontally
           mlinfoLogoY = canvas.height - mlinfoLogoHeight - 50; // 50px padding from bottom
         }
-        const postBottomLogoShadow = currentFormat === 'social' && !quoteModeEnabled && !SYNOPTIC_MODE;
+        const postBottomLogoShadow = currentFormat === 'social' && !quoteModeEnabled && !MAP_POST_MODE;
         if (postBottomLogoShadow) {
           ctx.save();
           ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
@@ -6428,6 +6986,8 @@
       // Weather Maker: tide / sun / pressure details above bottom logo
       drawWeatherDetails();
       drawCycloneRemarks();
+      drawRainfallColorLegend();
+      drawRainfallRemarks();
 
       // Budget Post: overlay circle at top of black text panel (drawn before header logos)
       if (BUDGET_MODE && currentFormat === 'social' && !quoteModeEnabled && overlayImage) {
@@ -6953,11 +7513,11 @@
         titleInput.value = ""; // Empty title field
 
         // Set default values
-        titleSizeInput.value = WEATHER_MODE ? "34" : (CYCLONE_MODE ? "68" : "70");
-        subtitleSizeInput.value = WEATHER_MODE ? "24" : (CYCLONE_MODE ? "36" : "40");
+        titleSizeInput.value = WEATHER_MODE ? "34" : (CYCLONE_MODE ? "68" : (RAINFALL_MODE ? "56" : "70"));
+        subtitleSizeInput.value = WEATHER_MODE ? "24" : (CYCLONE_MODE ? "36" : (RAINFALL_MODE ? "28" : "40"));
         titleWeightSelect.value = "600";
-        kerningSlider.value = SYNOPTIC_MODE ? "0" : "-2";
-        kerningValue.textContent = SYNOPTIC_MODE ? "0" : "-2";
+        kerningSlider.value = MAP_POST_MODE ? "0" : "-2";
+        kerningValue.textContent = MAP_POST_MODE ? "0" : "-2";
         if (BUDGET_MODE) {
           if (fontStyleSelect) fontStyleSelect.value = 'Hanken Grotesk';
           if (titleWeightSelect) titleWeightSelect.value = '800';
@@ -7003,8 +7563,37 @@
           setImageBackground(tint);
           setGradientBackground(tint);
         }
+        if (RAINFALL_MODE) {
+          if (fontStyleSelect) fontStyleSelect.value = 'Inter';
+          if (titleWeightSelect) titleWeightSelect.value = '700';
+          titleSizeInput.setAttribute("min", "18");
+          subtitleSizeInput.setAttribute("min", "16");
+          titleSizeInput.value = '56';
+          subtitleSizeInput.value = '28';
+          if (titleColorPicker) titleColorPicker.value = '#FFFFFF';
+          if (titleColorPresets) titleColorPresets.value = '#FFFFFF';
+          if (subtitleColorPicker) subtitleColorPicker.value = '#FFFFFF';
+          if (subtitleColorPresets) subtitleColorPresets.value = '#FFFFFF';
+          subtitleAllCaps = false;
+          if (subtitleCaseToggle) {
+            subtitleCaseToggle.textContent = 'Tt';
+            subtitleCaseToggle.title = 'Subtitle: Normal case (click for All Caps)';
+            subtitleCaseToggle.classList.remove('active');
+          }
+          if (subtitleInput && !subtitleInput.value.trim()) {
+            subtitleInput.value = 'Fortes pluies';
+          }
+          const tintEl = document.getElementById('rainfallTintColor');
+          const tint = (tintEl && tintEl.value) ? tintEl.value : '#4699C3';
+          const tintHex = document.getElementById('rainfallTintColorHex');
+          if (tintHex) tintHex.textContent = tint.toUpperCase();
+          uploadedImage = null;
+          setImageBackground(tint);
+          setGradientBackground('#000000');
+          gradientPosition = 'bottom';
+        }
         textAlign = 'left';
-        gradientPosition = 'bottom';
+        if (!RAINFALL_MODE) gradientPosition = 'bottom';
         updateAlignGradientButtons();
         verticalPositionSlider.value = "180"; // Maximum (bottom)
         titleSizeInput.setAttribute("max", "140");
