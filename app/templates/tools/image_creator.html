@@ -687,6 +687,21 @@
             <p class="text-[11px] text-gray-500 mb-1">Default: RAMMB + JTWC. MMS is optional (edit KPIs / remarks manually).</p>
             <p id="cycloneFetchStatus" class="text-xs text-gray-500 mb-2 min-h-[1rem]"></p>
 
+            <div class="mb-3 p-2.5 rounded-lg border border-blue-200 bg-blue-50 space-y-1">
+              <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+                <span class="min-w-0">
+                  <span class="block text-xs font-bold text-gray-800">Forecast tracks</span>
+                  <span class="block text-[11px] text-gray-600">JTWC / GFS / UKMO on map</span>
+                </span>
+                <span class="relative inline-flex items-center shrink-0">
+                  <input type="checkbox" id="cycloneForecastTracksToggle" class="sr-only peer">
+                  <span class="w-10 h-5 bg-gray-300 rounded-full peer-checked:bg-blue-600 transition-colors duration-200"></span>
+                  <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200 peer-checked:translate-x-5"></span>
+                </span>
+              </label>
+              <p id="cycloneForecastTracksStatus" class="text-[11px] text-blue-700 min-h-[1rem]">Off — turn on after fetch to show JTWC / GFS / UKMO</p>
+            </div>
+
             <div class="mt-3 pt-3 border-t border-gray-200 space-y-2">
               <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
                 <span class="text-xs font-bold text-gray-600">Cloud overlay</span>
@@ -775,7 +790,7 @@
               </div>
             </div>
 
-            <div class="mt-3 pt-3 border-t border-gray-200">
+            <div class="mt-3 pt-3 border-t border-gray-200 space-y-2">
               <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
                 <span class="text-xs font-bold text-gray-600">Cyclones (carte)</span>
                 <span class="relative inline-flex items-center">
@@ -2366,6 +2381,8 @@
     let weatherCyclones = [];
     let weatherCyclonesEnabled = true;
     let weatherCycloneVisibility = {};
+    let weatherCycloneForecastTracks = [];
+    let weatherCycloneForecastTracksEnabled = false;
     let mmsCycloneStorm = null;
     let cycloneMapOffsetX = 0;
     let cycloneMapOffsetY = 0;
@@ -2983,6 +3000,19 @@
           }
           mmsCycloneStorm = data.mms_storm && typeof data.mms_storm === 'object' ? data.mms_storm : null;
           weatherCyclones = Array.isArray(data.cyclones) ? data.cyclones : [];
+          weatherCycloneForecastTracks = Array.isArray(data.forecast_tracks) ? data.forecast_tracks : [];
+          // Dedicated forecast fetch (more reliable than relying only on main payload)
+          try {
+            const fr = await fetch('/api/cyclone/forecast', { credentials: 'same-origin' });
+            const fdata = await parseJsonResponse(fr);
+            if (Array.isArray(fdata.forecast_tracks) && fdata.forecast_tracks.length) {
+              weatherCycloneForecastTracks = fdata.forecast_tracks;
+            } else if (!weatherCycloneForecastTracks.length && fdata.forecast_tracks_error) {
+              data.forecast_tracks_error = fdata.forecast_tracks_error;
+            }
+          } catch (forecastErr) {
+            console.warn('Forecast tracks fetch failed', forecastErr);
+          }
           syncCycloneVisibilityFromList(weatherCyclones);
           if (cycloneLayerToggle) {
             weatherCyclonesEnabled = !!cycloneLayerToggle.checked;
@@ -3013,6 +3043,23 @@
               bits.push('Aucun système actif');
             }
             bits.push(`${weatherCyclones.length} position(s)`);
+            if (weatherCycloneForecastTracks.length) {
+              bits.push(`${weatherCycloneForecastTracks.length} forecast track(s)`);
+            } else if (data.forecast_tracks_error) {
+              bits.push(`forecast: ${data.forecast_tracks_error}`);
+            }
+            const forecastStatusEl = document.getElementById('cycloneForecastTracksStatus');
+            if (forecastStatusEl) {
+              if (weatherCycloneForecastTracks.length) {
+                forecastStatusEl.textContent = weatherCycloneForecastTracks
+                  .map((t) => t.label)
+                  .filter(Boolean)
+                  .join(' · ');
+              } else {
+                forecastStatusEl.textContent = data.forecast_tracks_error
+                  || 'No forecast tracks yet — fetch again.';
+              }
+            }
             if (weatherSynopticImage) bits.push('synoptic OK');
             if (cycloneCloudOverlayPendingUrl) bits.push('cloud ready');
             else if (data.cloud_overlay_error) bits.push(`cloud: ${data.cloud_overlay_error}`);
@@ -3027,6 +3074,28 @@
         } finally {
           fetchCycloneButton.disabled = false;
         }
+      }
+
+      const cycloneForecastTracksToggle = document.getElementById('cycloneForecastTracksToggle');
+      if (cycloneForecastTracksToggle) {
+        weatherCycloneForecastTracksEnabled = !!cycloneForecastTracksToggle.checked;
+        cycloneForecastTracksToggle.addEventListener('change', () => {
+          weatherCycloneForecastTracksEnabled = !!cycloneForecastTracksToggle.checked;
+          const forecastStatusEl = document.getElementById('cycloneForecastTracksStatus');
+          if (forecastStatusEl) {
+            if (!weatherCycloneForecastTracksEnabled) {
+              forecastStatusEl.textContent = 'Forecast tracks hidden';
+            } else if (weatherCycloneForecastTracks.length) {
+              forecastStatusEl.textContent = weatherCycloneForecastTracks
+                .map((t) => t.label)
+                .filter(Boolean)
+                .join(' · ');
+            } else {
+              forecastStatusEl.textContent = 'Fetch cyclone to load JTWC / GFS / UKMO';
+            }
+          }
+          drawCanvas();
+        });
       }
 
       const cycloneCloudOverlayToggle = document.getElementById('cycloneCloudOverlayToggle');
@@ -4936,6 +5005,145 @@
       }
     }
 
+    /** Saffir–Simpson CAT 1–5 from vmax (kt); null below hurricane strength. */
+    function weatherCycloneCatNumber(stormOrVmax) {
+      let vmax = null;
+      let kind = '';
+      if (stormOrVmax != null && typeof stormOrVmax === 'object') {
+        const raw = stormOrVmax.vmax_kt ?? stormOrVmax.rammb_vmax_kt ?? null;
+        vmax = raw != null ? Number(raw) : null;
+        kind = String(stormOrVmax.category || '');
+      } else if (stormOrVmax != null) {
+        vmax = Number(stormOrVmax);
+      }
+      if (Number.isFinite(vmax)) {
+        if (vmax < 64) return null;
+        if (vmax < 83) return 1;
+        if (vmax < 96) return 2;
+        if (vmax < 113) return 3;
+        if (vmax < 137) return 4;
+        return 5;
+      }
+      if (kind === 'cyclone') return 1;
+      if (kind === 'intense') return 3;
+      if (kind === 'very_intense') return 5;
+      return null;
+    }
+
+    function fillRoundRect(x, y, w, h, r) {
+      const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, w, h, radius);
+      } else {
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+
+    /** Optical vertical center for text drawn with textBaseline "top". */
+    function cycloneTextTopCenterY(textTopY, sampleText, fontSize) {
+      const m = ctx.measureText(sampleText || 'H');
+      if (m.actualBoundingBoxAscent != null && m.actualBoundingBoxDescent != null) {
+        return textTopY - m.actualBoundingBoxAscent
+          + (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) / 2;
+      }
+      return textTopY + fontSize * 0.5;
+    }
+
+    /** True capsule path (semicircle ends) — a pill, not a soft rounded rect. */
+    function fillPill(x, y, w, h) {
+      const r = h / 2;
+      const width = Math.max(w, h); // keep ends circular
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + width - r, y);
+      ctx.arc(x + width - r, y + r, r, -Math.PI / 2, Math.PI / 2, false);
+      ctx.lineTo(x + r, y + h);
+      ctx.arc(x + r, y + r, r, Math.PI / 2, -Math.PI / 2, false);
+      ctx.closePath();
+      ctx.fill();
+      return width;
+    }
+
+    function weatherCycloneVmaxKt(stormOrList) {
+      const pick = (storm) => {
+        if (!storm || typeof storm !== 'object') return null;
+        const raw = storm.vmax_kt ?? storm.rammb_vmax_kt ?? null;
+        const v = Number(raw);
+        return Number.isFinite(v) ? v : null;
+      };
+      if (Array.isArray(stormOrList)) {
+        for (let i = 0; i < stormOrList.length; i++) {
+          const v = pick(stormOrList[i]);
+          if (v != null) return v;
+        }
+        return null;
+      }
+      return pick(stormOrList);
+    }
+
+    /** Max sustained wind — Mauritius public norm is km/h (from kt × 1.852). */
+    function formatCycloneWindKmh(vmaxKt) {
+      const v = Number(vmaxKt);
+      if (!Number.isFinite(v)) return '';
+      return `${Math.round(v * 1.852)} km/h max`;
+    }
+
+    /** Pill badge (CAT / wind); returns drawn width (0 if skipped). */
+    function drawCyclonePillBadge(x, yCenter, label, opts = {}) {
+      const text = String(label || '').trim();
+      if (!text) return 0;
+      const fontSize = opts.fontSize != null ? opts.fontSize : 14;
+      const fill = opts.fill || '#DC2626';
+      const textColor = opts.textColor || '#FFFFFF';
+      const icon = opts.icon || null;
+      const iconGap = opts.iconGap != null ? opts.iconGap : Math.max(4, Math.round(fontSize * 0.28));
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.font = `700 ${fontSize}px "Inter", Arial, Helvetica, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(text).width;
+      const padX = Math.max(10, Math.round(fontSize * 0.65));
+      const padY = Math.max(3, Math.round(fontSize * 0.28));
+      const h = fontSize + padY * 2;
+      const iconSize = icon && icon.complete && icon.naturalWidth > 0
+        ? Math.round(fontSize * 1.05)
+        : 0;
+      const contentW = (iconSize ? iconSize + iconGap : 0) + tw;
+      const w = Math.max(contentW + padX * 2, h);
+      const y = yCenter - h / 2;
+      ctx.fillStyle = fill;
+      const drawnW = fillPill(x, y, w, h);
+      let contentX = x + (drawnW - contentW) / 2;
+      if (iconSize) {
+        ctx.drawImage(icon, contentX, yCenter - iconSize / 2, iconSize, iconSize);
+        contentX += iconSize + iconGap;
+      }
+      ctx.fillStyle = textColor;
+      ctx.fillText(text, contentX, yCenter + 0.5);
+      ctx.restore();
+      return drawnW;
+    }
+
+    function drawCycloneCatBadge(x, yCenter, catNum, opts = {}) {
+      if (catNum == null || !Number.isFinite(Number(catNum))) return 0;
+      return drawCyclonePillBadge(x, yCenter, `CAT ${Math.round(Number(catNum))}`, opts);
+    }
+
     function weatherVmaxHeatColor(vmax) {
       // Heat scale by intensity (kt): cool cyan → yellow → orange → pink → deep red
       const v = Number(vmax);
@@ -4995,8 +5203,168 @@
       ctx.restore();
     }
 
+    function forecastTrackPointToXY(pt, layout) {
+      const lat = Number(pt && pt.lat);
+      const lon = Number(pt && pt.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+      return weatherLonLatToCanvasXY(lon, lat, layout);
+    }
+
+    /** Soft coastal palette — matches sea tint / ivory UI, not neon. */
+    function cycloneForecastTrackStyle(track) {
+      const id = String((track && track.id) || '').toLowerCase();
+      const styles = {
+        jtwc: { color: '#F3EDE2', dash: [11, 9], width: 2.6 },
+        gfs: { color: '#9BB4C4', dash: [8, 7], width: 2.4 },
+        ukmo: { color: '#C4B09A', dash: [5, 6], width: 2.4 },
+      };
+      return styles[id] || {
+        color: track && track.color ? track.color : '#D7E0E6',
+        dash: Array.isArray(track && track.dash) ? track.dash : [8, 7],
+        width: 2.4,
+      };
+    }
+
+    function drawWeatherCycloneForecastTracks(layout) {
+      if (!CYCLONE_MODE || !layout || !weatherCycloneForecastTracksEnabled) return;
+      if (!Array.isArray(weatherCycloneForecastTracks) || !weatherCycloneForecastTracks.length) return;
+      const { lonW, lonE, latN, latS } = WEATHER_SYNOPTIC_BOUNDS;
+
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+
+      weatherCycloneForecastTracks.forEach((track) => {
+        const pts = Array.isArray(track.points) ? track.points : [];
+        const xy = [];
+        pts.forEach((pt) => {
+          const lat = Number(pt.lat);
+          const lon = Number(pt.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+          if (lon < lonW - 2 || lon > lonE + 2 || lat > latN + 2 || lat < latS - 2) return;
+          const p = forecastTrackPointToXY(pt, layout);
+          if (!p) return;
+          xy.push(p);
+        });
+        if (xy.length < 2) return;
+
+        const style = cycloneForecastTrackStyle(track);
+        const color = style.color;
+        const dash = style.dash;
+        const lineW = style.width;
+
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        // Soft depth, then quiet dashed guidance
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(xy[0].x, xy[0].y);
+        for (let i = 1; i < xy.length; i++) ctx.lineTo(xy[i].x, xy[i].y);
+        ctx.strokeStyle = 'rgba(8, 18, 28, 0.35)';
+        ctx.lineWidth = lineW + 2.2;
+        ctx.stroke();
+
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(xy[0].x, xy[0].y);
+        for (let i = 1; i < xy.length; i++) ctx.lineTo(xy[i].x, xy[i].y);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.92;
+        ctx.lineWidth = lineW;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.setLineDash([]);
+
+        // Sparse soft nodes (skip start — current storm symbol sits there)
+        xy.slice(1).forEach((p, idx) => {
+          if (idx % 2 === 1) return;
+          ctx.beginPath();
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.85;
+          ctx.arc(p.x, p.y, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        });
+      });
+      ctx.restore();
+    }
+
+    function drawWeatherCycloneForecastLegend(layout) {
+      if (!CYCLONE_MODE || !weatherCycloneForecastTracksEnabled) return;
+      if (!Array.isArray(weatherCycloneForecastTracks) || !weatherCycloneForecastTracks.length) return;
+
+      const rows = weatherCycloneForecastTracks.filter((t) => t && t.label);
+      if (!rows.length) return;
+
+      const padX = 12;
+      const padY = 9;
+      const rowH = 20;
+      const swatchW = 26;
+      const fontSize = 12;
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.shadowColor = 'transparent';
+      ctx.font = `500 ${fontSize}px "Inter", Arial, sans-serif`;
+      let maxLabelW = 0;
+      rows.forEach((t) => {
+        maxLabelW = Math.max(maxLabelW, ctx.measureText(String(t.label)).width);
+      });
+      const title = 'Prévisions';
+      ctx.font = `500 11px "Inter", Arial, sans-serif`;
+      maxLabelW = Math.max(maxLabelW, ctx.measureText(title).width);
+      ctx.font = `500 ${fontSize}px "Inter", Arial, sans-serif`;
+      const boxW = padX * 2 + swatchW + 10 + maxLabelW;
+      const boxH = padY * 2 + 16 + rows.length * rowH;
+      const boxX = 20;
+      const boxY = currentFormat === 'social' ? 470 : Math.max(20, (layout && layout.y) || 20);
+
+      // Frosted panel — same language as cyclone dark blocs
+      ctx.fillStyle = 'rgba(12, 22, 32, 0.42)';
+      fillRoundRect(boxX, boxY, boxW, boxH, 8);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+      else {
+        // fallback already filled; skip stroke path complexity
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.font = `500 11px "Inter", Arial, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title, boxX + padX, boxY + padY + 7);
+
+      rows.forEach((t, i) => {
+        const y = boxY + padY + 16 + i * rowH + rowH / 2;
+        const x0 = boxX + padX;
+        const style = cycloneForecastTrackStyle(t);
+        ctx.strokeStyle = style.color;
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.setLineDash(style.dash);
+        ctx.beginPath();
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x0 + swatchW, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = `500 ${fontSize}px "Inter", Arial, sans-serif`;
+        ctx.fillText(String(t.label), x0 + swatchW + 10, y);
+      });
+      ctx.restore();
+    }
+
     function drawWeatherCycloneLayer(layout) {
-      if (!SYNOPTIC_MODE || !layout || !weatherCyclonesEnabled || !weatherCyclones.length) return;
+      if (!SYNOPTIC_MODE || !layout || !weatherCyclonesEnabled) return;
+      const hasObserved = weatherCyclones.length > 0;
+      if (!hasObserved) return;
       const { lonW, lonE, latN, latS } = WEATHER_SYNOPTIC_BOUNDS;
       ctx.save();
       clipWeatherMapToCanvas();
@@ -5126,7 +5494,6 @@
 
         const name = String(storm.name || storm.id || 'CYCLONE').toUpperCase();
         const ktLabel = vmax != null && Number.isFinite(vmax) ? `${Math.round(vmax)} kt` : '';
-        const line1 = name;
         const line2 = ktLabel || (storm.category_label || '');
         ctx.font = '700 16px Arial, Helvetica, sans-serif';
         ctx.textAlign = 'left';
@@ -5136,8 +5503,8 @@
         ctx.lineWidth = 3;
         const labelX = x + radius + 8;
         const labelY = y - 14;
-        ctx.strokeText(line1, labelX, labelY);
-        ctx.fillText(line1, labelX, labelY);
+        ctx.strokeText(name, labelX, labelY);
+        ctx.fillText(name, labelX, labelY);
         if (line2) {
           ctx.font = '600 13px Arial, Helvetica, sans-serif';
           ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
@@ -6871,6 +7238,7 @@
         const kerning = parseFloat(kerningSlider.value);
         
         // Draw title lines with kerning
+        let cycloneTitleBadgeDrawn = false;
         for (let i = 0; i < titleLines.length; i++) {
           const line = titleLines?.[i] ?? '';
           const yPos = currentTextY + i * effectiveTitleLineHeight;
@@ -6890,6 +7258,54 @@
               ctx.fillText(line[j], xPos, yPos);
               const charWidth = ctx.measureText(line[j]).width;
               xPos += charWidth + kerning;
+            }
+          }
+
+          // Cyclone Tracker: CAT + wind pills after the storm name (first title line)
+          if (!cycloneTitleBadgeDrawn && CYCLONE_MODE && !quoteModeEnabled && i === 0 && line) {
+            const catNum = weatherCycloneCatNumber(mmsCycloneStorm)
+              || (weatherCyclones || []).map(weatherCycloneCatNumber).find((n) => n != null);
+            const vmaxKt = weatherCycloneVmaxKt(mmsCycloneStorm)
+              ?? weatherCycloneVmaxKt(weatherCyclones);
+            const windLabel = formatCycloneWindKmh(vmaxKt);
+            if (catNum != null || windLabel) {
+              ctx.font = `${titleFontStyle} ${titleWeight} ${titleSize}px ${titleFontFamily}, serif`;
+              let nameW = 0;
+              if (kerning === 0) {
+                nameW = ctx.measureText(line).width;
+              } else if (typeof ctx.letterSpacing !== 'undefined') {
+                ctx.letterSpacing = `${kerning}px`;
+                nameW = ctx.measureText(line).width;
+                ctx.letterSpacing = '0px';
+              } else {
+                for (let j = 0; j < line.length; j++) {
+                  nameW += ctx.measureText(line[j]).width + (j < line.length - 1 ? kerning : 0);
+                }
+              }
+              const badgeFont = Math.max(15, Math.round(titleSize * 0.38));
+              const badgeY = cycloneTextTopCenterY(yPos, line, titleSize);
+              let badgeX = titleTextX + nameW + 12;
+              if (catNum != null) {
+                badgeX += drawCycloneCatBadge(badgeX, badgeY, catNum, {
+                  fontSize: badgeFont,
+                  fill: '#DC2626',
+                  textColor: '#FFFFFF',
+                }) + 8;
+              }
+              if (windLabel) {
+                drawCyclonePillBadge(badgeX, badgeY, windLabel, {
+                  fontSize: badgeFont,
+                  fill: '#111111',
+                  textColor: '#FFFFFF',
+                  icon: weatherDetailIcons.wind,
+                });
+              }
+              cycloneTitleBadgeDrawn = true;
+              // Restore title fill after badge helper
+              ctx.fillStyle = titleTextColor;
+              ctx.font = `${titleFontStyle} ${titleWeight} ${titleSize}px ${titleFontFamily}, serif`;
+              ctx.textAlign = align;
+              ctx.textBaseline = 'top';
             }
           }
         }
@@ -7102,6 +7518,15 @@
       }
 
       drawWeekendTag();
+
+      // Cyclone forecast tracks last (above dark panels / text) so they stay visible
+      if (CYCLONE_MODE && !quoteModeEnabled && weatherCycloneForecastTracksEnabled) {
+        const forecastLayout = getWeatherSynopticLayout();
+        if (forecastLayout) {
+          drawWeatherCycloneForecastTracks(forecastLayout);
+          drawWeatherCycloneForecastLegend(forecastLayout);
+        }
+      }
     }
 
     function downloadImage() {

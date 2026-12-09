@@ -9,6 +9,7 @@ from app.weather_cyclones import fetch_active_cyclones
 from app.mms_cyclone import enrich_mms_storm_with_positions, fetch_mms_current_cyclone
 from app.jtwc_cyclone import apply_island_distances, build_storm_from_rammb_jtwc
 from app.cloud_layer import ensure_cloud_overlay
+from app.cyclone_forecast_tracks import fetch_cyclone_forecast_tracks
 from app.mauritius_map import ensure_mauritius_basemap
 from app.rainfall_data import ensure_precip_overlay, fetch_mauritius_precip_stats
 from app.radar_trou_aux_cerfs import ensure_radar_overlay, legend_stops as rainfall_legend_stops
@@ -220,6 +221,19 @@ def api_cyclone():
     except Exception as exc:
         cloud = {'success': False, 'url': None, 'error': str(exc)}
 
+    try:
+        forecast_tracks = fetch_cyclone_forecast_tracks(
+            cyclones=cyclones,
+            storm=storm,
+            force=force,
+        )
+    except Exception as exc:
+        forecast_tracks = {
+            'success': False,
+            'tracks': [],
+            'error': str(exc),
+        }
+
     ok = bool(storm or cyclones or synoptic.get('url') or cloud.get('url'))
     return jsonify({
         'success': ok,
@@ -238,7 +252,37 @@ def api_cyclone():
         'cloud_overlay_url': cloud.get('url'),
         'cloud_overlay_source': cloud.get('source'),
         'cloud_overlay_error': cloud.get('error'),
+        'forecast_tracks': forecast_tracks.get('tracks') or [],
+        'forecast_tracks_error': forecast_tracks.get('error'),
+        'forecast_tracks_note': forecast_tracks.get('note'),
     }), (200 if ok else 502)
+
+
+@bp.route('/api/cyclone/forecast')
+@login_required
+def api_cyclone_forecast():
+    """JTWC + GFS/GEFS + UKMO forecast tracks for the cyclone map."""
+    force = request.args.get('refresh') in ('1', 'true', 'yes')
+    positions = fetch_active_cyclones(force=False)
+    cyclones = positions.get('cyclones') or []
+    storm = build_storm_from_rammb_jtwc(cyclones)
+    try:
+        forecast_tracks = fetch_cyclone_forecast_tracks(
+            cyclones=cyclones,
+            storm=storm,
+            force=force,
+        )
+    except Exception as exc:
+        forecast_tracks = {'success': False, 'tracks': [], 'error': str(exc)}
+    tracks = forecast_tracks.get('tracks') or []
+    return jsonify({
+        'success': bool(tracks),
+        'forecast_tracks': tracks,
+        'forecast_tracks_error': forecast_tracks.get('error'),
+        'forecast_tracks_note': forecast_tracks.get('note'),
+        'storm_id': forecast_tracks.get('storm_id'),
+        'cached': bool(forecast_tracks.get('cached')),
+    }), (200 if tracks else 502)
 
 
 @bp.route('/api/cyclone/cloud')
