@@ -5210,18 +5210,18 @@
       return weatherLonLatToCanvasXY(lon, lat, layout);
     }
 
-    /** Soft coastal palette — matches sea tint / ivory UI, not neon. */
+    /** Solid, clearly distinct guidance colors (no dashes). */
     function cycloneForecastTrackStyle(track) {
       const id = String((track && track.id) || '').toLowerCase();
       const styles = {
-        jtwc: { color: '#F3EDE2', dash: [11, 9], width: 2.6 },
-        gfs: { color: '#9BB4C4', dash: [8, 7], width: 2.4 },
-        ukmo: { color: '#C4B09A', dash: [5, 6], width: 2.4 },
+        jtwc: { color: '#FFD166', dash: [], width: 3.4 },
+        gfs: { color: '#4FC3F7', dash: [], width: 3.2 },
+        ukmo: { color: '#FF8A80', dash: [], width: 3.2 },
       };
       return styles[id] || {
         color: track && track.color ? track.color : '#D7E0E6',
-        dash: Array.isArray(track && track.dash) ? track.dash : [8, 7],
-        width: 2.4,
+        dash: [],
+        width: 3.2,
       };
     }
 
@@ -5298,26 +5298,28 @@
       const rows = weatherCycloneForecastTracks.filter((t) => t && t.label);
       if (!rows.length) return;
 
-      const padX = 12;
-      const padY = 9;
-      const rowH = 20;
-      const swatchW = 26;
-      const fontSize = 12;
+      const padX = 18;
+      const padY = 14;
+      const rowH = 34;
+      const swatchW = 48;
+      const fontSize = 20;
+      const titleSize = 17;
+      const titleBlockH = 28;
       ctx.save();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       ctx.shadowColor = 'transparent';
-      ctx.font = `500 ${fontSize}px "Inter", Arial, sans-serif`;
+      ctx.font = `600 ${fontSize}px "Inter", Arial, sans-serif`;
       let maxLabelW = 0;
       rows.forEach((t) => {
         maxLabelW = Math.max(maxLabelW, ctx.measureText(String(t.label)).width);
       });
       const title = 'Prévisions';
-      ctx.font = `500 11px "Inter", Arial, sans-serif`;
+      ctx.font = `600 ${titleSize}px "Inter", Arial, sans-serif`;
       maxLabelW = Math.max(maxLabelW, ctx.measureText(title).width);
-      ctx.font = `500 ${fontSize}px "Inter", Arial, sans-serif`;
-      const boxW = padX * 2 + swatchW + 10 + maxLabelW;
-      const boxH = padY * 2 + 16 + rows.length * rowH;
+      ctx.font = `600 ${fontSize}px "Inter", Arial, sans-serif`;
+      const boxW = padX * 2 + swatchW + 14 + maxLabelW;
+      const boxH = padY * 2 + titleBlockH + rows.length * rowH;
       const boxX = 20;
       const boxY = currentFormat === 'social' ? 470 : Math.max(20, (layout && layout.y) || 20);
 
@@ -5333,30 +5335,29 @@
       }
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.font = `500 11px "Inter", Arial, sans-serif`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.font = `600 ${titleSize}px "Inter", Arial, sans-serif`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(title, boxX + padX, boxY + padY + 7);
+      ctx.fillText(title, boxX + padX, boxY + padY + titleBlockH / 2);
 
       rows.forEach((t, i) => {
-        const y = boxY + padY + 16 + i * rowH + rowH / 2;
+        const y = boxY + padY + titleBlockH + i * rowH + rowH / 2;
         const x0 = boxX + padX;
         const style = cycloneForecastTrackStyle(t);
         ctx.strokeStyle = style.color;
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 4.5;
         ctx.lineCap = 'round';
-        ctx.setLineDash(style.dash);
+        ctx.setLineDash([]);
         ctx.beginPath();
         ctx.moveTo(x0, y);
         ctx.lineTo(x0 + swatchW, y);
         ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.font = `500 ${fontSize}px "Inter", Arial, sans-serif`;
-        ctx.fillText(String(t.label), x0 + swatchW + 10, y);
+        ctx.font = `600 ${fontSize}px "Inter", Arial, sans-serif`;
+        ctx.fillText(String(t.label), x0 + swatchW + 14, y);
       });
       ctx.restore();
     }

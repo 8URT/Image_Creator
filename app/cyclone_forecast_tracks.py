@@ -35,21 +35,21 @@ _TRACK_SPECS = (
     {
         "id": "jtwc",
         "label": "JTWC",
-        "color": "#F3EDE2",  # warm ivory (official)
-        "dash": [11, 9],
+        "color": "#FFD166",  # amber (official)
+        "dash": [],
     },
     {
         "id": "gfs",
         "label": "GFS (GEFS)",
-        "color": "#9BB4C4",  # muted sea steel
-        "dash": [8, 7],
+        "color": "#4FC3F7",  # sky blue
+        "dash": [],
         "techs": ("AEMN", "AVNO", "AVNI", "GFSO"),
     },
     {
         "id": "ukmo",
         "label": "UKMO",
-        "color": "#C4B09A",  # soft sand
-        "dash": [5, 6],
+        "color": "#FF8A80",  # coral
+        "dash": [],
         "techs": ("UKM", "UKX", "UKXI"),
     },
 )
